@@ -1,8 +1,9 @@
 """Detect a square Kingdomino kingdom, rectify its perspective, and save previews.
 
-This first pass uses OpenCV edge/contour detection. It does not classify terrain,
-crowns, or missing spaces. Review the *_outline.jpg and *_rectified.jpg outputs
-to see where detection succeeds and where it needs adjustment.
+This first pass uses OpenCV edge/contour detection. It does not classify terrain
+or crowns. It uses grid-line evidence to extend a detected boundary when empty
+grid positions make the kingdom outline concave. Review the *_outline.jpg and
+*_rectified.jpg outputs to see where detection succeeds and where it needs adjustment.
 """
 
 from __future__ import annotations
@@ -112,6 +113,34 @@ def detect_kingdom(image: np.ndarray, grid_size: int) -> tuple[np.ndarray, float
 
     best_quad = max(candidates, key=lambda q: grid_alignment_score(edges, q, grid_size))
     confidence = grid_alignment_score(edges, best_quad, grid_size)
+
+    # When occupied squares are missing at an outer corner, the convex hull can
+    # end one cell before the actual N x N grid boundary. Try extrapolating one
+    # grid step from each corner and keep an extension only when the projected
+    # grid lines align substantially better with image edges.
+    if grid_size > 2:
+        p0, p1, p2, p3 = best_quad
+        step = float(grid_size - 1)
+        extensions = (
+            np.array([p0 - (p3 - p0) / step, p1, p2, p3]),
+            np.array([p0 - (p1 - p0) / step, p1, p2, p3]),
+            np.array([p0, p1 - (p2 - p1) / step, p2, p3]),
+            np.array([p0, p1 + (p1 - p0) / step, p2, p3]),
+            np.array([p0, p1, p2 + (p2 - p1) / step, p3]),
+            np.array([p0, p1, p2 + (p2 - p3) / step, p3]),
+            np.array([p0, p1, p2, p3 + (p3 - p0) / step]),
+            np.array([p0, p1, p2, p3 - (p2 - p3) / step]),
+        )
+        for extended_quad in extensions:
+            if (np.any(extended_quad[:, 0] < 0) or np.any(extended_quad[:, 0] >= sw)
+                    or np.any(extended_quad[:, 1] < 0) or np.any(extended_quad[:, 1] >= sh)
+                    or not cv2.isContourConvex(np.round(extended_quad).astype(np.int32))):
+                continue
+            extended_score = grid_alignment_score(edges, extended_quad, grid_size)
+            if extended_score >= confidence + 0.12:
+                best_quad = extended_quad
+                confidence = extended_score
+
     return best_quad / scale, confidence
 
 

@@ -1,9 +1,9 @@
 """Detect terrain, crowns, and starting squares in rectified boards.
 
 This is an initial classical-vision prototype. Terrain is estimated from HSV
-colors and texture contrast. Crowns are found by rotated template matching,
-with additional templates for the two crowns clipped at the edge of sample
-1421. The unique starting square is matched against the provided examples.
+colors and texture contrast. It also labels vacant grid positions as Empty.
+Crowns are found by rotated template matching with extra edge-region examples
+from the sample boards. The unique starting square is matched against examples.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from rectify_kingdom import IMAGE_SUFFIXES, read_image
 
 PROJECT_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = PROJECT_DIR / "assets" / "templates"
-TERRAIN_NAMES = ("Water", "Field", "Meadow", "Forest", "Swamp", "Mountain")
+TERRAIN_NAMES = ("Water", "Field", "Meadow", "Forest", "Swamp", "Mountain", "Empty")
 START_MATCH_THRESHOLD = 0.12
 CROWN_MATCH_THRESHOLD = 0.14
 PARTIAL_CROWN_MATCH_THRESHOLD = 0.32
@@ -46,6 +46,7 @@ class TerrainFeatures:
     green_saturation: float | None
     gray_stddev: float
     edge_density: float
+    edge_orientation_concentration: float
     dark_brown_fraction: float
     median_saturation: float
     median_value: float
@@ -98,12 +99,25 @@ def terrain_features(cell: np.ndarray) -> TerrainFeatures:
                            if np.any(brown_color) else 0.0)
     gray = cv2.cvtColor(cell, cv2.COLOR_BGR2GRAY)
     edges = cv2.Canny(gray, 40, 120)
+    grad_x = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    grad_y = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    magnitude = cv2.magnitude(grad_x, grad_y)
+    strong_edges = magnitude > 60
+    if np.any(strong_edges):
+        angles = np.degrees(np.arctan2(grad_y[strong_edges], grad_x[strong_edges])) % 180
+        orientation_weights, _ = np.histogram(
+            angles, bins=18, range=(0, 180), weights=magnitude[strong_edges]
+        )
+        orientation_concentration = float(orientation_weights.max() / orientation_weights.sum())
+    else:
+        orientation_concentration = 0.0
     return TerrainFeatures(
         palette_shares=shares,
         green_brightness=green_brightness,
         green_saturation=green_saturation,
         gray_stddev=float(gray.std()),
         edge_density=float(np.mean(edges > 0)),
+        edge_orientation_concentration=orientation_concentration,
         dark_brown_fraction=dark_brown_fraction,
         median_saturation=float(np.median(saturation)),
         median_value=float(np.median(value)),
@@ -149,12 +163,28 @@ def classify_terrain(features: TerrainFeatures,
                           and features.median_value > 180
                           and features.edge_density >= 0.16)
         dark_base_mountain = features.dark_brown_fraction >= 0.55
-        textured_mountain = (features.gray_stddev >= 45
-                             and features.edge_density >= 0.15
-                             and features.dark_brown_fraction >= 0.40)
+        textured_mountain = (
+            (features.gray_stddev >= 45
+             and features.edge_density >= 0.15
+             and features.dark_brown_fraction >= 0.40)
+            or (features.gray_stddev >= 55
+                and features.edge_density >= 0.18
+                and features.dark_brown_fraction >= 0.35)
+        )
         is_mountain = glare_mountain or dark_base_mountain or textured_mountain
         return ("Mountain" if is_mountain else "Swamp"), brown_score
     return "Unknown", max(water, field, green, swamp, mountain)
+
+
+def is_empty_square(features: TerrainFeatures) -> bool:
+    """Recognize exposed tabletop: bright glare or strongly directional wood grain."""
+    bright_background = (features.edge_density >= 0.28
+                         and features.median_saturation < 70
+                         and features.median_value >= 185
+                         and features.dark_brown_fraction < 0.05)
+    directional_wood = (features.edge_density >= 0.28
+                        and features.edge_orientation_concentration >= 0.24)
+    return bright_background or directional_wood
 
 
 def descriptors_for_cell(image: np.ndarray, row: int, column: int, grid_size: int,
@@ -217,8 +247,8 @@ def crown_templates() -> tuple[list[np.ndarray], list[np.ndarray]]:
     edges = cv2.Canny(gray, 35, 110)
     full = [np.rot90(edges, k).copy() for k in range(4)]
     partial = []
-    # These examples preserve the visible fragments of crowns clipped by the
-    # kingdom's outer image edge. They are matched only at a higher threshold.
+    # These examples capture crown artwork near tile edges when the generic
+    # crown template does not match it reliably. They use a higher threshold.
     for partial_path in sorted(TEMPLATE_DIR.glob("crown_edge_*.png")):
         fragment = read_image(partial_path)
         partial_gray = cv2.cvtColor(fragment, cv2.COLOR_BGR2GRAY)
@@ -298,6 +328,8 @@ def analyze_image(image: np.ndarray, grid_size: int) -> tuple[list[SquareResult]
             index = row * grid_size + column
             if index == start_index:
                 terrain, evidence, count = "Starting square", start_score, 0
+            elif is_empty_square(features[index]):
+                terrain, evidence, count = "Empty", features[index].edge_density, 0
             else:
                 terrain, evidence = classify_terrain(features[index], green_threshold)
                 count = int(crowns[row, column])
