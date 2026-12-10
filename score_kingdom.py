@@ -18,6 +18,7 @@ class ScoreInputError(ValueError):
     """Raised when detection data cannot be scored reliably."""
 
 
+# TODO: This should take the return class of the analyze_image function
 def score_board(board: dict[str, Any], grid_size: int,
                 harmony_scoring: bool = False,
                 middle_scoring: bool = False) -> dict[str, Any]:
@@ -196,6 +197,7 @@ def main() -> int:
                         help="Add 10 points when the castle is at the grid center")
     args = parser.parse_args()
 
+    # TODO: move this logic to inside a "Scorer" class
     try:
         with args.input.open("r", encoding="utf-8") as input_file:
             document = json.load(input_file)

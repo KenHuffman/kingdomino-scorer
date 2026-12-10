@@ -163,18 +163,25 @@ def save_image(path: Path, image: np.ndarray) -> None:
 
 def process_file(source: Path, output_dir: Path, grid_size: int, pixels_per_square: int) -> bool:
     image = read_image(source)
+
+    # TODO: move this logic to inside a "Rectify" class
     try:
         quad, confidence = detect_kingdom(image, grid_size)
     except ValueError as exc:
         print(f"FAILED {source.name}: {exc}")
         return False
 
+    # TODO: Make this generation of the overlay image optional via command line
     overlay = image.copy()
     cv2.polylines(overlay, [np.round(quad).astype(np.int32)], True, (0, 0, 255),
                   max(3, round(min(image.shape[:2]) / 700)), cv2.LINE_AA)
-    rectified = rectify(image, quad, grid_size, pixels_per_square)
     save_image(output_dir / f"{source.stem}_outline.jpg", overlay)
+
+    rectified = rectify(image, quad, grid_size, pixels_per_square)
+
+    # TODO: Make this saving of the rectified image optional via command line
     save_image(output_dir / f"{source.stem}_rectified.jpg", rectified)
+
     print(f"OK {source.name}: grid evidence {confidence:.4f}")
     return True
 

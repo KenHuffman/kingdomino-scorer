@@ -175,7 +175,7 @@ def classify_terrain(features: TerrainFeatures,
         return ("Mountain" if is_mountain else "Swamp"), brown_score
     return "Unknown", max(water, field, green, swamp, mountain)
 
-
+# TODO: this should not assume the surface a kingdom placed on is wood tabletop
 def is_empty_square(features: TerrainFeatures) -> bool:
     """Recognize exposed tabletop: bright glare or strongly directional wood grain."""
     bright_background = (features.edge_density >= 0.28
@@ -247,6 +247,13 @@ def crown_templates() -> tuple[list[np.ndarray], list[np.ndarray]]:
     edges = cv2.Canny(gray, 35, 110)
     full = [np.rot90(edges, k).copy() for k in range(4)]
     partial = []
+
+    # TODO: remove this template logic and the crown_edge files. Detecting
+    # crowns in images should not be dependent on particular previous image
+    # captures. Fix the generic crown detection logic instead.
+    # Perhaps crown.png should be cropped better with transparency and
+    # rotated to capture different orientations.
+
     # These examples capture crown artwork near tile edges when the generic
     # crown template does not match it reliably. They use a higher threshold.
     for partial_path in sorted(TEMPLATE_DIR.glob("crown_edge_*.png")):
@@ -310,7 +317,7 @@ def find_crowns(image: np.ndarray, grid_size: int) -> tuple[np.ndarray, list[lis
             counts[row, column] = len(scores[row][column])
     return counts, scores
 
-
+# TODO: make this return type a real Class not just a tuple of a list
 def analyze_image(image: np.ndarray, grid_size: int) -> tuple[list[SquareResult], float]:
     if image.shape[0] != image.shape[1]:
         raise ValueError(f"Expected a square rectified image; got {image.shape[1]}x{image.shape[0]} pixels")
@@ -375,6 +382,7 @@ def main() -> int:
         for path in images:
             try:
                 image = read_image(path)
+                # TODO: move this logic to inside a "Detector" class
                 results, start_score = analyze_image(image, args.grid_size)
                 boards.append({
                     "image": path.name,
@@ -398,8 +406,11 @@ def main() -> int:
                 errors.append({"image": path.name, "error": str(exc)})
                 print(f"FAILED {path.name}: {exc}")
                 failed = True
+
+       # TODO: Make this saving of the boards as JSON optional via command line
         write_results(args.output, boards, args.grid_size, errors)
         print(f"Wrote detections for {len(boards)} board(s) to {args.output}")
+
         return 1 if failed else 0
     except ValueError as exc:
         parser.error(str(exc))
