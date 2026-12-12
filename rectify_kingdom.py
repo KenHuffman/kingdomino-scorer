@@ -27,131 +27,6 @@ def read_image(path: Path) -> np.ndarray:
     return image
 
 
-def order_corners(points: np.ndarray) -> np.ndarray:
-    """Return four points ordered top-left, top-right, bottom-right, bottom-left."""
-    points = np.asarray(points, dtype=np.float32).reshape(4, 2)
-    sums = points.sum(axis=1)
-    diffs = np.diff(points, axis=1).ravel()
-    return np.array(
-        [points[np.argmin(sums)], points[np.argmin(diffs)],
-         points[np.argmax(sums)], points[np.argmax(diffs)]],
-        dtype=np.float32,
-    )
-
-
-def grid_alignment_score(edges: np.ndarray, quad: np.ndarray, grid_size: int) -> float:
-    """Score how strongly candidate-rectified edges follow an evenly spaced grid."""
-    side = 500
-    target = np.array([[0, 0], [side - 1, 0], [side - 1, side - 1], [0, side - 1]], np.float32)
-    transform = cv2.getPerspectiveTransform(quad, target)
-    warped = cv2.warpPerspective(edges, transform, (side, side))
-
-    # Count edge pixels in a narrow band around each expected grid line. Looking
-    # at every line makes unrelated background rectangles score less well.
-    bands = max(3, side // 120)
-    supports: list[float] = []
-    for i in range(grid_size + 1):
-        pos = round(i * (side - 1) / grid_size)
-        lo, hi = max(0, pos - bands), min(side, pos + bands + 1)
-        supports.append(float(np.count_nonzero(warped[:, lo:hi])) / (side * (hi - lo)))
-        supports.append(float(np.count_nonzero(warped[lo:hi, :])) / (side * (hi - lo)))
-
-    # Favor candidates with evidence across both axes and across most lines.
-    return float(np.mean(supports) + 0.35 * np.percentile(supports, 25))
-
-
-def detect_kingdom(image: np.ndarray, grid_size: int) -> tuple[np.ndarray, float]:
-    """Segment the kingdom, find its outer quadrilateral, and score grid edges."""
-    h, w = image.shape[:2]
-    # GrabCut's foreground/background estimate is more stable on these photos
-    # at a modest working resolution; the final warp still uses the full image.
-    scale = min(1.0, 600.0 / max(h, w))
-    small = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else image
-    sh, sw = small.shape[:2]
-
-    # GrabCut separates the colorful kingdom from the surrounding cloth, wood,
-    # or table. The photo edges are treated as background; users should keep the
-    # whole kingdom inside the frame with a little margin.
-    mask = np.zeros((sh, sw), np.uint8)
-    background_model = np.zeros((1, 65), np.float64)
-    foreground_model = np.zeros((1, 65), np.float64)
-    margin = max(1, round(min(sh, sw) * 0.015))
-    rectangle = (margin, margin, sw - 2 * margin, sh - 2 * margin)
-    cv2.grabCut(small, mask, rectangle, background_model, foreground_model, 2,
-                cv2.GC_INIT_WITH_RECT)
-    foreground = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
-
-    # Join small breaks in the detected board outline, then retain its largest
-    # connected component. Internal artwork and seams are handled separately.
-    kernel_size = max(3, round(min(sh, sw) / 250) | 1)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel_size, kernel_size))
-    foreground = cv2.morphologyEx(foreground, cv2.MORPH_CLOSE, kernel, iterations=2)
-    contours, _ = cv2.findContours(foreground, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
-        raise ValueError("Could not separate the kingdom from its background.")
-    contour = max(contours, key=cv2.contourArea)
-    if cv2.contourArea(contour) < sh * sw * 0.035:
-        raise ValueError("Detected region is too small to be the whole kingdom.")
-
-    hull = cv2.convexHull(contour)
-    perimeter = cv2.arcLength(hull, True)
-    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-    gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
-    gray = cv2.bilateralFilter(gray, 7, 45, 45)
-    edges = cv2.Canny(gray, 45, 135, L2gradient=True)
-
-    candidates = []
-    for fraction in (0.008, 0.012, 0.018, 0.025, 0.035, 0.05):
-        approx = cv2.approxPolyDP(hull, fraction * perimeter, True)
-        if len(approx) == 4 and cv2.isContourConvex(approx):
-            quad = order_corners(approx.reshape(4, 2))
-            area_ratio = abs(cv2.contourArea(quad)) / (sh * sw)
-            if 0.035 <= area_ratio <= 0.9:
-                candidates.append(quad)
-    if not candidates:
-        raise ValueError("Could not fit four kingdom corners. Try a clearer photo with more background margin.")
-
-    best_quad = max(candidates, key=lambda q: grid_alignment_score(edges, q, grid_size))
-    confidence = grid_alignment_score(edges, best_quad, grid_size)
-
-    # When occupied squares are missing at an outer corner, the convex hull can
-    # end one cell before the actual N x N grid boundary. Try extrapolating one
-    # grid step from each corner and keep an extension only when the projected
-    # grid lines align substantially better with image edges.
-    if grid_size > 2:
-        p0, p1, p2, p3 = best_quad
-        step = float(grid_size - 1)
-        extensions = (
-            np.array([p0 - (p3 - p0) / step, p1, p2, p3]),
-            np.array([p0 - (p1 - p0) / step, p1, p2, p3]),
-            np.array([p0, p1 - (p2 - p1) / step, p2, p3]),
-            np.array([p0, p1 + (p1 - p0) / step, p2, p3]),
-            np.array([p0, p1, p2 + (p2 - p1) / step, p3]),
-            np.array([p0, p1, p2 + (p2 - p3) / step, p3]),
-            np.array([p0, p1, p2, p3 + (p3 - p0) / step]),
-            np.array([p0, p1, p2, p3 - (p2 - p3) / step]),
-        )
-        for extended_quad in extensions:
-            if (np.any(extended_quad[:, 0] < 0) or np.any(extended_quad[:, 0] >= sw)
-                    or np.any(extended_quad[:, 1] < 0) or np.any(extended_quad[:, 1] >= sh)
-                    or not cv2.isContourConvex(np.round(extended_quad).astype(np.int32))):
-                continue
-            extended_score = grid_alignment_score(edges, extended_quad, grid_size)
-            if extended_score >= confidence + 0.12:
-                best_quad = extended_quad
-                confidence = extended_score
-
-    return best_quad / scale, confidence
-
-
-def rectify(image: np.ndarray, quad: np.ndarray, grid_size: int, pixels_per_square: int) -> np.ndarray:
-    n = pixels_per_square * grid_size
-    target = np.array([[0, 0], [n - 1, 0], [n - 1, n - 1], [0, n - 1]], np.float32)
-    transform = cv2.getPerspectiveTransform(quad.astype(np.float32), target)
-    return cv2.warpPerspective(image, transform, (n, n), flags=cv2.INTER_CUBIC,
-                               borderMode=cv2.BORDER_REPLICATE)
-
-
 def save_image(path: Path, image: np.ndarray) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     suffix = path.suffix or ".jpg"
@@ -161,28 +36,159 @@ def save_image(path: Path, image: np.ndarray) -> None:
     encoded.tofile(path)
 
 
-def process_file(source: Path, output_dir: Path, grid_size: int, pixels_per_square: int) -> bool:
+class KingdomRectifier:
+    def __init__(self, grid_size: int, image: np.ndarray):
+        self.grid_size = grid_size
+        self.image = image
+        self.quad: np.ndarray | None = None
+
+    def detect_kingdom(self, source: Path) -> None:
+        """Detect the kingdom in the image and store its quadrilateral."""
+        image = self.image
+        grid_size = self.grid_size
+        """Segment the kingdom, find its outer quadrilateral, and score grid edges."""
+        h, w = image.shape[:2]
+        # GrabCut's foreground/background estimate is more stable on these photos
+        # at a modest working resolution; the final warp still uses the full image.
+        scale = min(1.0, 600.0 / max(h, w))
+        small = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else image
+        sh, sw = small.shape[:2]
+
+        # GrabCut separates the colorful kingdom from the surrounding cloth, wood,
+        # or table. The photo edges are treated as background; users should keep the
+        # whole kingdom inside the frame with a little margin.
+        mask = np.zeros((sh, sw), np.uint8)
+        background_model = np.zeros((1, 65), np.float64)
+        foreground_model = np.zeros((1, 65), np.float64)
+        margin = max(1, round(min(sh, sw) * 0.015))
+        rectangle = (margin, margin, sw - 2 * margin, sh - 2 * margin)
+        cv2.grabCut(small, mask, rectangle, background_model, foreground_model, 2,
+                    cv2.GC_INIT_WITH_RECT)
+        foreground = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+
+        # Join small breaks in the detected board outline, then retain its largest
+        # connected component. Internal artwork and seams are handled separately.
+        kernel_size = max(3, round(min(sh, sw) / 250) | 1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel_size, kernel_size))
+        foreground = cv2.morphologyEx(foreground, cv2.MORPH_CLOSE, kernel, iterations=2)
+        contours, _ = cv2.findContours(foreground, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            raise ValueError("Could not separate the kingdom from its background.")
+        contour = max(contours, key=cv2.contourArea)
+        if cv2.contourArea(contour) < sh * sw * 0.035:
+            raise ValueError("Detected region is too small to be the whole kingdom.")
+
+        hull = cv2.convexHull(contour)
+        perimeter = cv2.arcLength(hull, True)
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+        gray = cv2.bilateralFilter(gray, 7, 45, 45)
+        edges = cv2.Canny(gray, 45, 135, L2gradient=True)
+
+        candidates = []
+        for fraction in (0.008, 0.012, 0.018, 0.025, 0.035, 0.05):
+            approx = cv2.approxPolyDP(hull, fraction * perimeter, True)
+            if len(approx) == 4 and cv2.isContourConvex(approx):
+                quad = self._order_corners(approx.reshape(4, 2))
+                area_ratio = abs(cv2.contourArea(quad)) / (sh * sw)
+                if 0.035 <= area_ratio <= 0.9:
+                    candidates.append(quad)
+        if not candidates:
+            raise ValueError("Could not fit four kingdom corners. Try a clearer photo with more background margin.")
+
+        best_quad = max(candidates, key=lambda q: self._grid_alignment_score(edges, q, grid_size))
+        confidence = self._grid_alignment_score(edges, best_quad, grid_size)
+
+        # When occupied squares are missing at an outer corner, the convex hull can
+        # end one cell before the actual N x N grid boundary. Try extrapolating one
+        # grid step from each corner and keep an extension only when the projected
+        # grid lines align substantially better with image edges.
+        if grid_size > 2:
+            p0, p1, p2, p3 = best_quad
+            step = float(grid_size - 1)
+            extensions = (
+                np.array([p0 - (p3 - p0) / step, p1, p2, p3]),
+                np.array([p0 - (p1 - p0) / step, p1, p2, p3]),
+                np.array([p0, p1 - (p2 - p1) / step, p2, p3]),
+                np.array([p0, p1 + (p1 - p0) / step, p2, p3]),
+                np.array([p0, p1, p2 + (p2 - p1) / step, p3]),
+                np.array([p0, p1, p2 + (p2 - p3) / step, p3]),
+                np.array([p0, p1, p2, p3 + (p3 - p0) / step]),
+                np.array([p0, p1, p2, p3 - (p2 - p3) / step]),
+            )
+            for extended_quad in extensions:
+                if (np.any(extended_quad[:, 0] < 0) or np.any(extended_quad[:, 0] >= sw)
+                        or np.any(extended_quad[:, 1] < 0) or np.any(extended_quad[:, 1] >= sh)
+                        or not cv2.isContourConvex(np.round(extended_quad).astype(np.int32))):
+                    continue
+                extended_score = self._grid_alignment_score(edges, extended_quad, grid_size)
+                if extended_score >= confidence + 0.12:
+                    best_quad = extended_quad
+                    confidence = extended_score
+
+        print(f"OK {source.name}: grid evidence {confidence:.4f}")
+        self.quad = best_quad / scale
+
+    def _order_corners(self, points: np.ndarray) -> np.ndarray:
+        """Return four points ordered top-left, top-right, bottom-right, bottom-left."""
+        points = np.asarray(points, dtype=np.float32).reshape(4, 2)
+        sums = points.sum(axis=1)
+        diffs = np.diff(points, axis=1).ravel()
+        return np.array(
+            [points[np.argmin(sums)], points[np.argmin(diffs)],
+            points[np.argmax(sums)], points[np.argmax(diffs)]],
+            dtype=np.float32,
+        )
+
+    def _grid_alignment_score(self, edges: np.ndarray, quad: np.ndarray, grid_size: int) -> float:
+        """Score how strongly candidate-rectified edges follow an evenly spaced grid."""
+        side = 500
+        target = np.array([[0, 0], [side - 1, 0], [side - 1, side - 1], [0, side - 1]], np.float32)
+        transform = cv2.getPerspectiveTransform(quad, target)
+        warped = cv2.warpPerspective(edges, transform, (side, side))
+
+        # Count edge pixels in a narrow band around each expected grid line. Looking
+        # at every line makes unrelated background rectangles score less well.
+        bands = max(3, side // 120)
+        supports: list[float] = []
+        for i in range(grid_size + 1):
+            pos = round(i * (side - 1) / grid_size)
+            lo, hi = max(0, pos - bands), min(side, pos + bands + 1)
+            supports.append(float(np.count_nonzero(warped[:, lo:hi])) / (side * (hi - lo)))
+            supports.append(float(np.count_nonzero(warped[lo:hi, :])) / (side * (hi - lo)))
+
+        # Favor candidates with evidence across both axes and across most lines.
+        return float(np.mean(supports) + 0.35 * np.percentile(supports, 25))
+
+    def rectify(self, pixels_per_square: int) -> np.ndarray:
+        n = pixels_per_square * self.grid_size
+        target = np.array([[0, 0], [n - 1, 0], [n - 1, n - 1], [0, n - 1]], np.float32)
+        transform = cv2.getPerspectiveTransform(self.quad.astype(np.float32), target)
+        return cv2.warpPerspective(self.image, transform, (n, n), flags=cv2.INTER_CUBIC,
+                                borderMode=cv2.BORDER_REPLICATE)
+
+    def save_quad_overlay(self, path: Path) -> None:
+        overlay = self.image.copy()
+        cv2.polylines(overlay, [np.round(self.quad).astype(np.int32)], True, (0, 0, 255),
+                      max(3, round(min(self.image.shape[:2]) / 700)), cv2.LINE_AA)
+        save_image(path, overlay)
+
+
+def rectify_to_file(source: Path, output_dir: Path, grid_size: int, pixels_per_square: int) -> bool:
     image = read_image(source)
 
-    # TODO: move this logic to inside a "Rectify" class
+    rectifier = KingdomRectifier(grid_size, image)
     try:
-        quad, confidence = detect_kingdom(image, grid_size)
+        rectifier.detect_kingdom(source)
     except ValueError as exc:
         print(f"FAILED {source.name}: {exc}")
         return False
 
-    # TODO: Make this generation of the overlay image optional via command line
-    overlay = image.copy()
-    cv2.polylines(overlay, [np.round(quad).astype(np.int32)], True, (0, 0, 255),
-                  max(3, round(min(image.shape[:2]) / 700)), cv2.LINE_AA)
-    save_image(output_dir / f"{source.stem}_outline.jpg", overlay)
+    rectifier.save_quad_overlay(output_dir / f"{source.stem}_outline.jpg")
 
-    rectified = rectify(image, quad, grid_size, pixels_per_square)
-
-    # TODO: Make this saving of the rectified image optional via command line
+    rectified = rectifier.rectify(pixels_per_square)
     save_image(output_dir / f"{source.stem}_rectified.jpg", rectified)
 
-    print(f"OK {source.name}: grid evidence {confidence:.4f}")
     return True
 
 
@@ -209,7 +215,7 @@ def main() -> int:
     if not sources:
         parser.error(f"No supported images found in: {args.input}")
 
-    successes = sum(process_file(path, args.output, args.grid_size, args.pixels_per_square) for path in sources)
+    successes = sum(rectify_to_file(path, args.output, args.grid_size, args.pixels_per_square) for path in sources)
     print(f"Processed {len(sources)} image(s); {successes} succeeded. Output: {args.output}")
     return 0 if successes == len(sources) else 1
 

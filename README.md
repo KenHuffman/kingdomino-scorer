@@ -10,7 +10,7 @@ Install the OpenCV dependency with the Python environment you intend to use:
 python -m pip install -r requirements.txt
 ```
 
-## Run
+## Find kingdom image
 
 From the project directory, process the sample 5×5 photos:
 
@@ -40,19 +40,19 @@ The JSON contains each board's filename and grid size, plus one record per squar
 python .\detect_squares.py path\to\rectified\photo.jpg --grid-size 5 --output outputs\photo-detections.json
 ```
 
-## Score kingdoms
+## Score squares
 
 Calculate the score and show each connected territory from the detection JSON:
 
 ```powershell
-python .\score_kingdom.py
+python .\score_squares.py
 ```
 
 The scorer groups matching terrain squares that touch horizontally or vertically, then scores each territory as its square count multiplied by its crowns. Empty positions do not score and break connections. It also reports the size of the largest territory for the end-of-game tie-break. Enable optional end-of-game bonuses with either or both flags; pass a different detection JSON path as the first argument when needed:
 
 ```powershell
-python .\score_kingdom.py --harmony-scoring --middle-scoring
-python .\score_kingdom.py path\to\detections.json --harmony-scoring
+python .\score_squares.py --harmony-scoring --middle-scoring
+python .\score_squares.py path\to\detections.json --harmony-scoring
 ```
 
 Harmony adds 5 points for a complete, gap-free 5×5 or 7×7 grid. Middle Kingdom adds 10 points when the starting square is at the grid center. The output reports the territory score, each enabled bonus and its eligibility, and the total.
