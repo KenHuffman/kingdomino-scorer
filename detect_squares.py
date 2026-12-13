@@ -360,11 +360,13 @@ class SquareDetector:
 
         return counts
 
+
 def detect_from_file(path: Path, grid_size: int) -> list[SquareResult]:
     image = read_image(path)
     detector = SquareDetector(grid_size, image)
 
     return detector.analyze_image(path.name)
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

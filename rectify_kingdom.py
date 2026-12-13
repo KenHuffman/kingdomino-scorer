@@ -42,6 +42,7 @@ class KingdomRectifier:
         self.image = image
         self.quad: np.ndarray | None = None
 
+    # TODO: split up this large function
     def detect_kingdom(self, source: Path) -> None:
         """Detect the kingdom in the image and store its quadrilateral."""
         image = self.image

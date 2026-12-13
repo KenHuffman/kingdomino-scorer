@@ -27,13 +27,13 @@ class Territory:
 
 @dataclass
 class ScoreResult:
-   territory_score: int
-   bonuses: dict[str, BonusScore]
-   total_score: int
-   largest_territory_size: int
-   start_detected: bool
-   starting_square: Position | None
-   territories: list[Territory]
+    territory_score: int
+    bonuses: dict[str, BonusScore]
+    total_score: int
+    largest_territory_size: int
+    start_detected: bool
+    starting_square: Position | None
+    territories: list[Territory]
 
 @dataclass
 class BonusScore:
@@ -90,12 +90,13 @@ def json_to_SquareResult(board: dict[str, Any], grid_size: int) -> list[SquareRe
 
     return results
 
-class KingdomScorer:
+class SquareScorer:
     def __init__(self, grid_size: int, harmony_scoring: bool = False, middle_scoring: bool = False):
         self.grid_size = grid_size
         self.harmony_scoring = harmony_scoring
         self.middle_scoring = middle_scoring
 
+    # TODO: split up this large function
     def score_board(self, image_name: str, squares: list[SquareResult]) -> ScoreResult:
         """Return connected terrain territories and bonuses for one board."""
 
@@ -118,6 +119,8 @@ class KingdomScorer:
             raise ScoreInputError(f"{image_name}: board contains no squares")
         if len(start_positions) > 1:
             raise ScoreInputError(f"{image_name}: found more than one starting square")
+        if len(start_positions) == 0:
+            raise ScoreInputError(f"{image_name}: no starting square found")
 
         unvisited = {
             position_index for position_index, square in by_position.items()
@@ -144,17 +147,30 @@ class KingdomScorer:
             component.sort()
             crown_count = sum(by_position[position].crowns for position in component)
             size = len(component)
-            territories.append(Territory(
+            territory = Territory(
                 id=len(territories) + 1,
                 terrain=terrain,
                 size=size,
                 crowns=crown_count,
                 score=size * crown_count,
                 squares=component,
-            ))
+            )
+
+            places = ", ".join(f"r{s.row}c{s.column}" for s in territory.squares)
+            square_word = "square" if territory.size == 1 else "squares"
+            crown_word = "crown" if territory.crowns == 1 else "crowns"
+            print(f"  {territory.id:>2}. {territory.terrain:<8} "
+                f"{territory.size} {square_word} x {territory.crowns} {crown_word} = "
+                f"{territory.score} points [{places}]")
+
+            territories.append(territory)
 
         total_score = sum(territory.score for territory in territories)
+        print(f"  Territory score: {total_score} points")
+
         largest_territory = max((territory.size for territory in territories), default=0)
+        print(f"  Largest territory (tie-break): {largest_territory} squares")
+
         expected_positions = {
             Position(row, column)
             for row in range(1, self.grid_size + 1)
@@ -165,29 +181,46 @@ class KingdomScorer:
             and {square.position for _, square in by_position.items()} == expected_positions
             and all(not square.is_empty for square in by_position.values())
         )
+        harmony_points = 5 if self.harmony_scoring and harmony_eligible else 0
+
+        if self.harmony_scoring:
+            reason = ("eligible: gap-free full grid" if harmony_eligible
+                        else "not eligible: requires a gap-free 5x5 or 7x7 grid")
+            print(f"  Harmony bonus: +{harmony_points} points ({reason})")
+
         center = (self.grid_size + 1) // 2
         middle_eligible = (
             self.grid_size in (5, 7)
             and bool(start_positions)
-            and start_positions[0] == (center, center)
+            and start_positions[0] == Position(center, center)
         )
+        middle_points = 10 if self.middle_scoring and middle_eligible else 0
+        if self.middle_scoring:
+            reason = ("eligible: castle is centered" if middle_eligible
+                        else "not eligible: castle is not at the grid center")
+            print(f"  Middle Kingdom bonus: +{middle_points} points ({reason})")
+
         bonuses = {
             "harmony_scoring": BonusScore(
                 enabled=self.harmony_scoring,
                 eligible=harmony_eligible,
-                points=5 if self.harmony_scoring and harmony_eligible else 0,
+                points=harmony_points,
             ),
             "middle_scoring": BonusScore(
                 enabled=self.middle_scoring,
                 eligible=middle_eligible,
-                points=10 if self.middle_scoring and middle_eligible else 0,
+                points=middle_points,
             ),
         }
+
         bonus_total = sum(bonus.points for bonus in bonuses.values())
+        total_score_with_bonuses = total_score + bonus_total
+        print(f"{image_name}  Total score: {total_score_with_bonuses} points")
+
         return ScoreResult(
             territory_score=total_score,
             bonuses=bonuses,
-            total_score=total_score + bonus_total,
+            total_score=total_score_with_bonuses,
             largest_territory_size=largest_territory,
             start_detected=bool(start_positions),
             starting_square=(
@@ -212,46 +245,22 @@ def score_board_from_file(input: Path, harmony_scoring: bool = False, middle_sco
 
     failed = False
     for board in boards:
-        scorer = KingdomScorer(grid_size, harmony_scoring, middle_scoring)
+        scorer = SquareScorer(grid_size, harmony_scoring, middle_scoring)
         try:
             square_results = json_to_SquareResult(board, grid_size)
-            score = scorer.score_board(input.name, square_results)
-            print_score(board.get("image", "(unnamed image)"), score)
+            image_name = board.get("image", "(unnamed board)")
+            scorer.score_board(image_name, square_results)
+
         except ScoreInputError as exc:
             print(f"\nFAILED: {exc}")
             failed = True
+
     for error in document.get("errors", []):
         print(f"\nDETECTION FAILED {error.get('image', '(unnamed image)')}: "
                 f"{error.get('error', 'unknown error')}")
         failed = True
 
     return failed
-
-def print_score(image_name: str, result: ScoreResult) -> None:
-    print(f"  Territory score: {result.territory_score} points")
-    if not result.start_detected:
-        print("  WARNING: no starting square was identified")
-    for territory in result.territories:
-        places = ", ".join(f"r{s.row}c{s.column}" for s in territory.squares)
-        square_word = "square" if territory.size == 1 else "squares"
-        crown_word = "crown" if territory.crowns == 1 else "crowns"
-        print(f"  {territory.id:>2}. {territory.terrain:<8} "
-              f"{territory.size} {square_word} x {territory.crowns} {crown_word} = "
-              f"{territory.score} points [{places}]")
-    print(f"  Largest territory (tie-break): {result.largest_territory_size} squares")
-    for label, bonus in result.bonuses.items():
-        if bonus.enabled:
-            points = bonus.points
-            if label == "harmony_scoring":
-                reason = ("eligible: gap-free full grid" if bonus.eligible
-                          else "not eligible: requires a gap-free 5x5 or 7x7 grid")
-                name = "Harmony"
-            else:
-                reason = ("eligible: castle is centered" if bonus.eligible
-                          else "not eligible: castle is not at the grid center")
-                name = "Middle Kingdom"
-            print(f"  {name} bonus: +{points} points ({reason})")
-    print(f"{image_name:>20}  Total score: {result.total_score} points")
 
 
 def main() -> int:
