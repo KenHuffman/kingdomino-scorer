@@ -6,28 +6,32 @@
   <title>Kingdomino Score Results</title>
   <style>
     body { max-width: 900px; margin: 2rem auto; padding: 0 1rem; font-family: sans-serif; }
-    table { border-collapse: collapse; margin: 1.5rem 0; }
-    td {
+    .kingdom-grid { border-collapse: collapse; margin: 1.5rem 0; }
+    .kingdom-grid td {
       width: 56px; height: 56px; border: 1px solid #333;
       text-align: center; font-size: 1.1rem; font-weight: bold;
     }
-    .terrain-Water { background: #55a7d8; }
-    .terrain-Field { background: #dfc84a; }
-    .terrain-Meadow { background: #8fc56b; }
-    .terrain-Forest { background: #4a8f55; color: white; }
-    .terrain-Swamp { background: #aa9874; }
-    .terrain-Mountain { background: #77736d; color: white; }
-    .terrain-Starting-square,
-    .terrain-Starting { background: #d4d4d4; }
-    .terrain-Empty,
-    .terrain-Unknown { background: #eeeeee; }
+    .kingdom-grid .terrain-Water { background: #55a7d8; }
+    .kingdom-grid .terrain-Field { background: #dfc84a; }
+    .kingdom-grid .terrain-Meadow { background: #8fc56b; }
+    .kingdom-grid .terrain-Forest { background: #4a8f55; color: white; }
+    .kingdom-grid .terrain-Swamp { background: #aa9874; }
+    .kingdom-grid .terrain-Mountain { background: #77736d; color: white; }
+    .kingdom-grid .terrain-Starting-square,
+    .kingdom-grid .terrain-Starting { background: #d4d4d4; }
+    .kingdom-grid .terrain-Empty,
+    .kingdom-grid .terrain-Unknown { background: #eeeeee; }
+    .territory-scores th:first-child,
+    .territory-scores td:first-child { text-align: left; }
+    .territory-scores th:not(:first-child),
+    .territory-scores td:not(:first-child) { text-align: right; }
   </style>
 </head>
 <body>
   <h1>Score results</h1>
   <p>Analyzed image: {{ image_name }}</p>
 
-  <table aria-label="Detected kingdom grid">
+  <table class="kingdom-grid" aria-label="Detected kingdom grid">
     {% for row in range(1, grid_size + 1) %}
       <tr>
       {% for column in range(1, grid_size + 1) %}
@@ -51,20 +55,32 @@
   </table>
 
   <h3>Territories</h3>
-  <ol>
+  <table class="territory-scores" aria-label="Territory scores">
+    <thead>
+      <tr>
+        <th scope="col">Terrain</th>
+        <th scope="col">Size</th>
+        <th scope="col">Crowns</th>
+        <th scope="col">Score</th>
+      </tr>
+    </thead>
+    <tbody>
   {% for territory in score.territories %}
-    <li>
-      {{ territory.terrain }}: {{ territory.size }}
-      {{ "square" if territory.size == 1 else "squares" }},
-      {{ territory.crowns }}
-      {{ "crown" if territory.crowns == 1 else "crowns" }} =
-      {{ territory.score }} points
-    </li>
+      <tr>
+        <td>{{ territory.terrain }}</td>
+        <td>{{ territory.size }}</td>
+        <td>{{ territory.crowns }}</td>
+        <td>{{ territory.score }}</td>
+      </tr>
   {% else %}
-    <li>No scoring territories were detected.</li>
+      <tr>
+        <td colspan="4">No scoring territories were detected.</td>
+      </tr>
   {% endfor %}
-  </ol>
+    </tbody>
+  </table>
 
+  <!--
   {% if score.start_detected %}
     <p>
       Starting square: row {{ score.starting_square.row }},
@@ -73,6 +89,7 @@
   {% else %}
     <p>Starting square: not detected</p>
   {% endif %}
+  -->
 
     <p>Territory score: {{ score.territory_score }} points</p>
 
