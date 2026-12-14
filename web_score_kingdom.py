@@ -18,7 +18,7 @@ from score_squares import SquareScorer
 app = Flask(__name__)
 
 PROJECT_DIR = Path(__file__).resolve().parent
-TEMPLATE_DIR = PROJECT_DIR / "data" / "templates"
+TEMPLATE_DIR = PROJECT_DIR / "assets" / "html"
 INPUT_TEMPLATE = (TEMPLATE_DIR / "input.html").read_text(encoding="utf-8")
 RESULT_TEMPLATE = (TEMPLATE_DIR / "result.html").read_text(encoding="utf-8")
 
