@@ -1,30 +1,19 @@
 import argparse
 from pathlib import Path
 
-import cv2
-
 from detect_squares import SquareDetector
 from score_squares import SquareScorer, ScoreResult
 from rectify_kingdom import read_image, KingdomRectifier
 
 
-def score_kingdom(source: Path, grid_size: int,
-                  harmony_scoring: bool = False,
-                  middle_scoring: bool = False) -> ScoreResult | None:
-    """Rectify, detect, and score one Kingdomino image."""
-    source = Path(source)
-    try:
-        if type(grid_size) is not int or grid_size < 2:
-            raise ValueError("Grid size must be an integer of at least 2")
-        if not source.is_file():
-            raise ValueError(f"Input image does not exist: {source}")
+def score_kingdom(source: Path, grid_size: int, harmony_scoring: bool = False, middle_scoring: bool = False) -> ScoreResult:
+    image = read_image(source)
 
-        image = read_image(source)
+    try:
         rectifier = KingdomRectifier(grid_size, image)
         rectifier.detect_kingdom(source)
 
-        pixels_per_square = 240
-        rectified = rectifier.rectify(pixels_per_square)
+        rectified = rectifier.rectify()
 
         detector = SquareDetector(grid_size, rectified)
         squares = detector.analyze_image(source.name)
@@ -32,7 +21,7 @@ def score_kingdom(source: Path, grid_size: int,
         scorer = SquareScorer(grid_size, harmony_scoring, middle_scoring)
         return scorer.score_board(source.name, squares)
 
-    except (ValueError, OSError, cv2.error) as exc:
+    except ValueError as exc:
         print(f"FAILED scoring {source.name}: {exc}")
         return None
 

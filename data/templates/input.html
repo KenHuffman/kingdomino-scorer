@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kingdomino Board Scorer</title>
+  <style>
+    body { max-width: 900px; margin: 2rem auto; padding: 0 1rem; font-family: sans-serif; }
+    fieldset { margin: 1rem 0; }
+    .error { color: #b00020; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>Kingdomino Board Scorer</h1>
+  <p>This will score a completed Kingdomino board from a photo.</p>
+  <p>
+    Upload a photo showing all squares of the kingdom. For better terrain and
+    crown detection, remove anything placed on the starting tile and avoid
+    glare on the tiles in the photo.
+  </p>
+
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+  <form method="post" enctype="multipart/form-data">
+    <label for="image">Image of completed board:</label>
+    <input id="image" name="image" type="file"
+           accept=".jpg,.jpeg,.png,.bmp,.tif,.tiff" required>
+
+    <fieldset>
+      <legend>Grid size</legend>
+      <label><input type="radio" name="grid_size" value="5" checked> 5x5</label>
+      <label><input type="radio" name="grid_size" value="7"> 7x7</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Optional variations</legend>
+      <label>
+        <input type="checkbox" name="harmony_scoring" value="1">
+        Score Harmony Variation: 5 bonus points for a gap-free complete grid.
+      </label><br>
+      <label>
+        <input type="checkbox" name="middle_scoring" value="1">
+        Score Middle Kingdom Variation: 10 bonus points if the castle is
+        centered in the kingdom's grid.
+      </label>
+    </fieldset>
+
+    <button type="submit">Submit</button>
+  </form>
+</body>
+</html>

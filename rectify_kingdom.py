@@ -161,7 +161,7 @@ class KingdomRectifier:
         # Favor candidates with evidence across both axes and across most lines.
         return float(np.mean(supports) + 0.35 * np.percentile(supports, 25))
 
-    def rectify(self, pixels_per_square: int) -> np.ndarray:
+    def rectify(self, pixels_per_square: int = 240) -> np.ndarray:
         n = pixels_per_square * self.grid_size
         target = np.array([[0, 0], [n - 1, 0], [n - 1, n - 1], [0, n - 1]], np.float32)
         transform = cv2.getPerspectiveTransform(self.quad.astype(np.float32), target)

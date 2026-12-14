@@ -57,4 +57,16 @@ python .\score_squares.py path\to\detections.json --harmony-scoring
 
 Harmony adds 5 points for a complete, gap-free 5×5 or 7×7 grid. Middle Kingdom adds 10 points when the starting square is at the grid center. The output reports the territory score, each enabled bonus and its eligibility, and the total.
 
+## Score a board through the web
+
+Start the Flask web interface:
+
+```powershell
+python .\web_score_kingdom.py
+```
+
+Open `http://127.0.0.1:5000`, upload a board photo, choose 5×5 or 7×7,
+and optionally enable the Harmony or Middle Kingdom variations. The results
+page shows the detected grid, crowns, territories, bonuses, and total score.
+
 Terrain labels use HSV color ranges, with saturation to reduce glare errors in forests and brightness variation, edge density, and dark-pixel share to distinguish mountains from more uniform swamps. Crown detection matches a crown image at four rotations and includes partial-crown examples for symbols clipped at tile edges. Starting-square detection compares ORB features against the example templates in `assets/templates/`. The evidence values help review the current heuristics; they are not calibrated probabilities. Squares that do not match a terrain palette are reported as `Unknown`.

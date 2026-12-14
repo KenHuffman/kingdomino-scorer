@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kingdomino Score Results</title>
+  <style>
+    body { max-width: 900px; margin: 2rem auto; padding: 0 1rem; font-family: sans-serif; }
+    table { border-collapse: collapse; margin: 1.5rem 0; }
+    td {
+      width: 56px; height: 56px; border: 1px solid #333;
+      text-align: center; font-size: 1.1rem; font-weight: bold;
+    }
+    .terrain-Water { background: #55a7d8; }
+    .terrain-Field { background: #dfc84a; }
+    .terrain-Meadow { background: #8fc56b; }
+    .terrain-Forest { background: #4a8f55; color: white; }
+    .terrain-Swamp { background: #aa9874; }
+    .terrain-Mountain { background: #77736d; color: white; }
+    .terrain-Starting-square,
+    .terrain-Starting { background: #d4d4d4; }
+    .terrain-Empty,
+    .terrain-Unknown { background: #eeeeee; }
+  </style>
+</head>
+<body>
+  <h1>Score results</h1>
+  <p>Analyzed image: {{ image_name }}</p>
+
+  <table aria-label="Detected kingdom grid">
+    {% for row in range(1, grid_size + 1) %}
+      <tr>
+      {% for column in range(1, grid_size + 1) %}
+        {% set square = squares_by_position.get((row, column)) %}
+        {% if square %}
+          <td class="terrain-{{ square.terrain | replace(' ', '-') }}">
+            {% if square.is_start %}
+              🏰
+            {% elif square.is_empty %}
+              ❌
+            {% else %}
+              {{ square.crowns if square.crowns > 0 else '' }}
+            {% endif %}
+          </td>
+        {% else %}
+          <td class="terrain-Empty"></td>
+        {% endif %}
+      {% endfor %}
+      </tr>
+    {% endfor %}
+  </table>
+
+  <h3>Territories</h3>
+  <ol>
+  {% for territory in score.territories %}
+    <li>
+      {{ territory.terrain }}: {{ territory.size }}
+      {{ "square" if territory.size == 1 else "squares" }},
+      {{ territory.crowns }}
+      {{ "crown" if territory.crowns == 1 else "crowns" }} =
+      {{ territory.score }} points
+    </li>
+  {% else %}
+    <li>No scoring territories were detected.</li>
+  {% endfor %}
+  </ol>
+
+  {% if score.start_detected %}
+    <p>
+      Starting square: row {{ score.starting_square.row }},
+      column {{ score.starting_square.column }}
+    </p>
+  {% else %}
+    <p>Starting square: not detected</p>
+  {% endif %}
+
+    <p>Territory score: {{ score.territory_score }} points</p>
+
+  <h3>Bonuses</h3>
+  <ul>
+  {% for name, bonus in score.bonuses.items() %}
+    {% if bonus.enabled %}
+      <li>
+        {{ name | replace('_scoring', '') | replace('_', ' ') | title }}:
+        {{ bonus.points }} points
+        ({{ "eligible" if bonus.eligible else "not eligible" }})
+      </li>
+    {% endif %}
+  {% endfor %}
+  </ul>
+
+  <p><strong>Total score: {{ score.total_score }} points</strong></p>
+  <p>Largest territory (tie-breaker): {{ score.largest_territory_size }} squares</p>
+
+  <p><a href="/">Score another board</a></p>
+</body>
+</html>
