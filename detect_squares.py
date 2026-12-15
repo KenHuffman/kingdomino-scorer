@@ -65,19 +65,13 @@ def iter_input_images(path: Path) -> list[Path]:
     return sorted(images)
 
 
-def write_results(path: Path, boards: list[dict], grid_size: int,
-                  errors: list[dict]) -> None:
+def write_board(output_dir: Path, board: dict) -> None:
     """Write all detections from this run as a versioned JSON document."""
-    document = {
-        "schema_version": 1,
-        "grid_size": grid_size,
-        "boards": boards,
-        "errors": errors,
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path = output_dir / (board.get("image", "(unnamed board)") + "_detection.json")
     with path.open("w", encoding="utf-8") as output_file:
-        json.dump(document, output_file, indent=2)
-        output_file.write("\n")
+            json.dump(board, output_file, indent=2)
+            output_file.write("\n")
 
 class SquareDetector:
     def __init__(self, grid_size: int, image: np.ndarray):
@@ -223,8 +217,8 @@ class SquareDetector:
 
     # TODO: this should not assume the surface a kingdom placed on is
     # a wood tabletop or a bright background.
-    # Could the unrectified image be used to better recognize colors of the background?
     # Could a low score from classify_terrain() indicate an empty square?
+    # Could the unrectified image be used to better recognize colors of the background?
     def _is_empty_square(self, features: TerrainFeatures) -> bool:
         """Recognize exposed tabletop: bright glare or strongly directional wood grain."""
         bright_background = (features.edge_density >= 0.28
@@ -296,8 +290,7 @@ class SquareDetector:
         # TODO: remove the partial template logic and the crown_edge files.
         # Detecting crowns in images should not be dependent on particular previous
         # image captures. Fix the generic crown detection logic instead.
-        # Perhaps crown.png should be cropped better with background transparency
-        # and rotated to capture different orientations.
+        # Perhaps crown.png should be cropped better with background transparency.
 
         # These examples capture crown artwork near tile edges when the generic
         # crown template does not match it reliably. They use a higher threshold.
@@ -374,8 +367,8 @@ def main() -> int:
                         help="A rectified image or a directory of *_rectified images")
     parser.add_argument("--grid-size", type=int, default=5,
                         help="Number of squares on each side (default: 5)")
-    parser.add_argument("--output", type=Path, default=Path("outputs/detections.json"),
-                        help="JSON file for detection results (default: outputs/detections.json)")
+    parser.add_argument("--output", type=Path, default=Path("outputs/detected"),
+                        help="Directory for detection results (default: outputs)")
     args = parser.parse_args()
     if args.grid_size < 2:
         parser.error("--grid-size must be at least 2")
@@ -383,15 +376,15 @@ def main() -> int:
         images = iter_input_images(args.input)
         if not images:
             raise ValueError(f"No rectified images found in: {args.input}")
-        failed = False
-        boards: list[dict] = []
-        errors: list[dict] = []
+        fail_count = 0
         for path in images:
             try:
                 results = detect_from_file(path, args.grid_size)
 
-                boards.append({
+                # TODO: make this a DetectedBoard dataclass instead of a dict.
+                board = {
                     "image": path.name,
+                    "grid_size": args.grid_size,
                     "start_detected": any(result.is_start for result in results),
                     "squares": [
                         {
@@ -406,16 +399,19 @@ def main() -> int:
                         }
                         for result in results
                     ],
-                })
+                }
+                write_board(args.output, board)
+                print(f"Wrote detection for board {path.name} to {args.output}")
             except (ValueError, cv2.error) as exc:
-                errors.append({"image": path.name, "error": str(exc)})
                 print(f"FAILED {path.name}: {exc}")
-                failed = True
+                fail_count += 1
 
-        write_results(args.output, boards, args.grid_size, errors)
-        print(f"Wrote detections for {len(boards)} board(s) to {args.output}")
+        if fail_count > 0:
+            print(f"Failed to detect squares in {fail_count} out of {len(images)} image(s)")
+        else:
+            print(f"All images processed successfully in {args.output}")
 
-        return 1 if failed else 0
+        return 1 if fail_count > 0 else 0
     except ValueError as exc:
         parser.error(str(exc))
 

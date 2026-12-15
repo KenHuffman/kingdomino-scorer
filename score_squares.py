@@ -44,12 +44,16 @@ class BonusScore:
 class ScoreInputError(ValueError):
     """Raised when detection data cannot be scored reliably."""
 
-def json_to_SquareResult(board: dict[str, Any], grid_size: int) -> list[SquareResult]:
+def json_to_SquareResult(board: dict[str, Any]) -> list[SquareResult]:
     results: list[SquareResult] = []
     image_name = board.get("image", "(unnamed board)")
     squares = board.get("squares", [])
     if not isinstance(squares, list):
         raise ScoreInputError(f"{image_name}: 'squares' must be a list")
+
+    grid_size = board.get("grid_size")
+    if type(grid_size) is not int or grid_size < 2:
+        raise ScoreInputError(f"{image_name}: invalid grid size")
 
     for square in squares:
         if not isinstance(square, dict):
@@ -91,13 +95,12 @@ def json_to_SquareResult(board: dict[str, Any], grid_size: int) -> list[SquareRe
     return results
 
 class SquareScorer:
-    def __init__(self, grid_size: int, harmony_scoring: bool = False, middle_scoring: bool = False):
-        self.grid_size = grid_size
+    def __init__(self, harmony_scoring: bool = False, middle_scoring: bool = False):
         self.harmony_scoring = harmony_scoring
         self.middle_scoring = middle_scoring
 
     # TODO: split up this large function
-    def score_board(self, image_name: str, squares: list[SquareResult]) -> ScoreResult:
+    def score_board(self, image_name: str, grid_size: int, squares: list[SquareResult]) -> ScoreResult:
         """Return connected terrain territories and bonuses for one board."""
 
         by_position: dict[int, SquareResult] = {}
@@ -173,11 +176,11 @@ class SquareScorer:
 
         expected_positions = {
             Position(row, column)
-            for row in range(1, self.grid_size + 1)
-            for column in range(1, self.grid_size + 1)
+            for row in range(1, grid_size + 1)
+            for column in range(1, grid_size + 1)
         }
         harmony_eligible = (
-            self.grid_size in (5, 7)
+            grid_size in (5, 7)
             and {square.position for _, square in by_position.items()} == expected_positions
             and all(not square.is_empty for square in by_position.values())
         )
@@ -188,9 +191,9 @@ class SquareScorer:
                         else "not eligible: requires a gap-free 5x5 or 7x7 grid")
             print(f"  Harmony bonus: +{harmony_points} points ({reason})")
 
-        center = (self.grid_size + 1) // 2
+        center = (grid_size + 1) // 2
         middle_eligible = (
-            self.grid_size in (5, 7)
+            grid_size in (5, 7)
             and bool(start_positions)
             and start_positions[0] == Position(center, center)
         )
@@ -231,42 +234,32 @@ class SquareScorer:
         )
 
 
-def score_board_from_file(input: Path, harmony_scoring: bool = False, middle_scoring: bool = False) -> bool:
-    with input.open("r", encoding="utf-8") as input_file:
-        document = json.load(input_file)
-    if not isinstance(document, dict) or document.get("schema_version") != 1:
-        raise ScoreInputError("Expected a detection JSON document with schema_version 1")
-    grid_size = document.get("grid_size")
-    if type(grid_size) is not int or grid_size < 2:
-        raise ScoreInputError("Detection JSON must contain a valid grid_size")
-    boards = document.get("boards")
-    if not isinstance(boards, list) or not boards:
-        raise ScoreInputError("Detection JSON must contain at least one board")
-
+def score_board_detection_files(input_dir: Path, harmony_scoring: bool = False, middle_scoring: bool = False) -> bool:
     failed = False
-    for board in boards:
-        scorer = SquareScorer(grid_size, harmony_scoring, middle_scoring)
-        try:
-            square_results = json_to_SquareResult(board, grid_size)
-            image_name = board.get("image", "(unnamed board)")
-            scorer.score_board(image_name, square_results)
+    for input_file in input_dir.glob("*.json"):
+        with input_file.open("r", encoding="utf-8") as f:
+            board = json.load(f)
+            if not isinstance(board, dict):
+                raise ScoreInputError("Expected a detection JSON document with schema_version 1")
 
-        except ScoreInputError as exc:
-            print(f"\nFAILED: {exc}")
-            failed = True
+            scorer = SquareScorer(harmony_scoring, middle_scoring)
+            try:
+                image_name = board.get("image", "(unnamed board)")
+                grid_size = board.get("grid_size", 5)
+                square_results = json_to_SquareResult(board)
+                scorer.score_board(image_name, grid_size, square_results)
 
-    for error in document.get("errors", []):
-        print(f"\nDETECTION FAILED {error.get('image', '(unnamed image)')}: "
-                f"{error.get('error', 'unknown error')}")
-        failed = True
+            except ScoreInputError as exc:
+                print(f"\nFAILED: {exc}")
+                return True
 
-    return failed
+    return False
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("input", type=Path, nargs="?", default=Path("outputs/detections.json"),
-                        help="Detection JSON file (default: outputs/detections.json)")
+    parser.add_argument("input", type=Path, nargs="?", default=Path("outputs/"),
+                        help="The directory with Detection JSON files (default: outputs/)")
     parser.add_argument("--harmony-scoring", action="store_true",
                         help="Add 5 points for a gap-free full 5x5 or 7x7 kingdom")
     parser.add_argument("--middle-scoring", action="store_true",
@@ -274,7 +267,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        failed = score_board_from_file(args.input, args.harmony_scoring, args.middle_scoring)
+        failed = score_board_detection_files(args.input, args.harmony_scoring, args.middle_scoring)
         return 1 if failed else 0
     except (OSError, json.JSONDecodeError, ScoreInputError) as exc:
         parser.error(str(exc))

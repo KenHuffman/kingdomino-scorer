@@ -42,22 +42,24 @@ class KingdomRectifier:
         self.image = image
         self.quad: np.ndarray | None = None
 
-    # TODO: split up this large function
     def detect_kingdom(self, source: Path) -> None:
         """Detect the kingdom in the image and store its quadrilateral."""
-        image = self.image
-        grid_size = self.grid_size
-        """Segment the kingdom, find its outer quadrilateral, and score grid edges."""
-        h, w = image.shape[:2]
+        h, w = self.image.shape[:2]
         # GrabCut's foreground/background estimate is more stable on these photos
         # at a modest working resolution; the final warp still uses the full image.
         scale = min(1.0, 600.0 / max(h, w))
-        small = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else image
+        small = cv2.resize(self.image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else self.image
         sh, sw = small.shape[:2]
+
+        # TODO: this assumes too much about the surrounding background.
+        # It can fail when the kingdom is on a patterned tablecloth or other busy
+        # background. It is possible to detect the board's 5x5 grid lines
+        # and crop around them?
 
         # GrabCut separates the colorful kingdom from the surrounding cloth, wood,
         # or table. The photo edges are treated as background; users should keep the
         # whole kingdom inside the frame with a little margin.
+        # THIS LOGIC FAILS WITH samples/boards/5x5/IMG_1453.JPG which is on a patterned tablecloth.
         mask = np.zeros((sh, sw), np.uint8)
         background_model = np.zeros((1, 65), np.float64)
         foreground_model = np.zeros((1, 65), np.float64)
@@ -97,16 +99,16 @@ class KingdomRectifier:
         if not candidates:
             raise ValueError("Could not fit four kingdom corners. Try a clearer photo with more background margin.")
 
-        best_quad = max(candidates, key=lambda q: self._grid_alignment_score(edges, q, grid_size))
-        confidence = self._grid_alignment_score(edges, best_quad, grid_size)
+        best_quad = max(candidates, key=lambda q: self._grid_alignment_score(edges, q, self.grid_size))
+        confidence = self._grid_alignment_score(edges, best_quad, self.grid_size)
 
         # When occupied squares are missing at an outer corner, the convex hull can
         # end one cell before the actual N x N grid boundary. Try extrapolating one
         # grid step from each corner and keep an extension only when the projected
         # grid lines align substantially better with image edges.
-        if grid_size > 2:
+        if self.grid_size > 2:
             p0, p1, p2, p3 = best_quad
-            step = float(grid_size - 1)
+            step = float(self.grid_size - 1)
             extensions = (
                 np.array([p0 - (p3 - p0) / step, p1, p2, p3]),
                 np.array([p0 - (p1 - p0) / step, p1, p2, p3]),
@@ -122,7 +124,7 @@ class KingdomRectifier:
                         or np.any(extended_quad[:, 1] < 0) or np.any(extended_quad[:, 1] >= sh)
                         or not cv2.isContourConvex(np.round(extended_quad).astype(np.int32))):
                     continue
-                extended_score = self._grid_alignment_score(edges, extended_quad, grid_size)
+                extended_score = self._grid_alignment_score(edges, extended_quad, self.grid_size)
                 if extended_score >= confidence + 0.12:
                     best_quad = extended_quad
                     confidence = extended_score
