@@ -77,36 +77,25 @@
         <td colspan="4">No scoring territories were detected.</td>
       </tr>
   {% endfor %}
+      <tr>
+        <td colspan="3">Territory score</td>
+        <td>{{ score.territory_score }}</td>
+      </tr>
+  {% for name, bonus in score.bonuses.items() %}
+    {% if bonus.enabled %}
+      <tr>
+        <td colspan="3">{{ name | replace('_scoring', '') | replace('_', ' ') | title }} bonus</td>
+        <td>{{ bonus.points }}</td>
+      </tr>
+    {% endif %}
+  {% endfor %}
+      <tr>
+        <td colspan="3"><strong>Total score</strong></td>
+        <td><strong>{{ score.total_score }}</strong></td>
+      </tr>
     </tbody>
   </table>
 
-  <!--
-  {% if score.start_detected %}
-    <p>
-      Starting square: row {{ score.starting_square.row }},
-      column {{ score.starting_square.column }}
-    </p>
-  {% else %}
-    <p>Starting square: not detected</p>
-  {% endif %}
-  -->
-
-    <p>Territory score: {{ score.territory_score }} points</p>
-
-  <h3>Bonuses</h3>
-  <ul>
-  {% for name, bonus in score.bonuses.items() %}
-    {% if bonus.enabled %}
-      <li>
-        {{ name | replace('_scoring', '') | replace('_', ' ') | title }}:
-        {{ bonus.points }} points
-        ({{ "eligible" if bonus.eligible else "not eligible" }})
-      </li>
-    {% endif %}
-  {% endfor %}
-  </ul>
-
-  <p><strong>Total score: {{ score.total_score }} points</strong></p>
   <p>Largest territory (tie-breaker): {{ score.largest_territory_size }} squares</p>
 
   <p><a href="/">Score another board</a></p>
