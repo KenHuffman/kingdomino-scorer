@@ -54,7 +54,8 @@ class KingdomRectifier:
         # TODO: this assumes too much about the surrounding background.
         # It can fail when the kingdom is on a patterned tablecloth or other busy
         # background. It is possible to detect the board's 5x5 grid lines
-        # and crop around them?
+        # and crop around them? It is possible to detect when there are no edges
+        # expected for contour?
 
         # GrabCut separates the colorful kingdom from the surrounding cloth, wood,
         # or table. The photo edges are treated as background; users should keep the
@@ -101,6 +102,10 @@ class KingdomRectifier:
 
         best_quad = max(candidates, key=lambda q: self._grid_alignment_score(edges, q, self.grid_size))
         confidence = self._grid_alignment_score(edges, best_quad, self.grid_size)
+
+        # TODO: It would be fine if an exception were raised here when
+        # one or more of the four corners are missing. No need to fudge the
+        # cropped image.
 
         # When occupied squares are missing at an outer corner, the convex hull can
         # end one cell before the actual N x N grid boundary. Try extrapolating one
