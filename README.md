@@ -51,10 +51,10 @@ Run the square detector on the generated rectified images. It writes machine-rea
 python ./detect_squares.py
 ```
 
-The JSON contains each board's filename and grid size, plus one record per square with its 1-based row and column, terrain estimate, crown count, starting-square flag, and evidence values. Vacant grid positions are labeled `Empty` and have zero crowns. To choose another output file or process a different rectified image or folder:
+Each of the JSON files contain the board's filename and grid size, plus one record per square with its 1-based row and column, terrain estimate, crown count, starting-square flag, and evidence values. Vacant grid positions are labeled `Empty` and have zero crowns. To choose another output file or process a different rectified image or folder:
 
 ```bash
-python ./detect_squares.py path/to/rectified/photo.jpg --grid-size 5 --output outputs/photo-detections.json
+python ./detect_squares.py path/to/rectified/photo.jpg --grid-size 5 --output outputs/detections
 ```
 
 ### Score squares
@@ -69,7 +69,7 @@ The scorer groups matching terrain squares that touch horizontally or vertically
 
 ```bash
 python ./score_squares.py --harmony-scoring --middle-scoring
-python ./score_squares.py path/to/detections.json --harmony-scoring
+python ./score_squares.py path/to/detection/directory --harmony-scoring
 ```
 
-Harmony adds 5 points for a complete, gap-free 5×5 or 7×7 grid. Middle Kingdom adds 10 points when the starting square is at the grid center. The output reports the territory score, each enabled bonus and its eligibility, and the total.
+Harmony adds 5 points for a complete, gap-free 5x5 or 7x7 grid. Middle Kingdom adds 10 points when the starting square is at the grid center. The output reports the territory score, each enabled bonus and its eligibility, and the total.

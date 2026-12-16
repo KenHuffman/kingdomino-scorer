@@ -25,6 +25,12 @@ TERRAIN_NAMES = ("Water", "Field", "Meadow", "Forest", "Swamp", "Mountain", "Emp
 START_MATCH_THRESHOLD = 0.12
 CROWN_MATCH_THRESHOLD = 0.14
 PARTIAL_CROWN_MATCH_THRESHOLD = 0.32
+PARTIAL_CROWN_MIN_MATCH_THRESHOLD = 0.14
+PARTIAL_CROWN_OUTLINE_RADIUS = 15
+PARTIAL_CROWN_MIN_OUTLINE_PIXELS = 15
+PARTIAL_CROWN_EDGE_MARGIN = 0.05
+PARTIAL_CROWN_CONSENSUS_DISTANCE = 25.0
+CROWN_GRID_LINE_TOLERANCE = 10.0
 
 
 @dataclass(frozen=True, order=True)
@@ -320,46 +326,132 @@ class SquareDetector:
         gray = cv2.cvtColor(self.image, cv2.COLOR_BGR2GRAY)
         edges = cv2.Canny(gray, 35, 110)
         height, width = gray.shape
-        hits: list[tuple[float, float, float, int, int]] = []
-        templates = [(template, CROWN_MATCH_THRESHOLD) for template in full_templates]
-        templates.extend((template, PARTIAL_CROWN_MATCH_THRESHOLD) for template in partial_templates)
-        for template, threshold in templates:
+        full_hits: list[tuple[float, float, float]] = []
+        for template in full_templates:
             response = cv2.matchTemplate(edges, template, cv2.TM_CCOEFF_NORMED)
             max_width = template.shape[1]
             max_height = template.shape[0]
             suppression = max(20, round(max(max_width, max_height) * 0.45))
             for _ in range(100):
                 _, score, _, location = cv2.minMaxLoc(response)
-                if score < threshold:
+                if score < CROWN_MATCH_THRESHOLD:
                     break
                 x, y = location
                 center_x = x + max_width / 2.0
                 center_y = y + max_height / 2.0
-                hits.append((float(score), center_x, center_y, max_width, max_height))
+                full_hits.append((float(score), center_x, center_y))
                 cv2.rectangle(response,
                             (max(0, x - suppression), max(0, y - suppression)),
                             (min(response.shape[1] - 1, x + suppression),
                             min(response.shape[0] - 1, y + suppression)),
                             -1, thickness=-1)
 
-        # Suppress duplicate matches from the four rotated templates.
-        hits.sort(reverse=True)
-        selected: list[tuple[float, float, float, int, int]] = []
+        hsv = cv2.cvtColor(self.image, cv2.COLOR_BGR2HSV)
+        crown_outline = (hsv[:, :, 1] < 80) & (hsv[:, :, 2] >= 185)
+        partial_hits: list[tuple[float, float, float, int]] = []
+        weak_partial_hits: list[tuple[float, float, float, int]] = []
+        for template_index, template in enumerate(partial_templates):
+            response = cv2.matchTemplate(edges, template, cv2.TM_CCOEFF_NORMED)
+            max_width = template.shape[1]
+            max_height = template.shape[0]
+            suppression = max(20, round(max(max_width, max_height) * 0.45))
+            for _ in range(100):
+                _, score, _, location = cv2.minMaxLoc(response)
+                if score < PARTIAL_CROWN_MIN_MATCH_THRESHOLD:
+                    break
+                x, y = location
+                center_x = x + max_width / 2.0
+                center_y = y + max_height / 2.0
+                pixel_x = round(center_x)
+                pixel_y = round(center_y)
+                outline = crown_outline[
+                    max(0, pixel_y - PARTIAL_CROWN_OUTLINE_RADIUS):min(
+                        height, pixel_y + PARTIAL_CROWN_OUTLINE_RADIUS
+                    ),
+                    max(0, pixel_x - PARTIAL_CROWN_OUTLINE_RADIUS):min(
+                        width, pixel_x + PARTIAL_CROWN_OUTLINE_RADIUS
+                    ),
+                ]
+                edge_distance = min(center_x, center_y, width - center_x, height - center_y)
+                if np.count_nonzero(outline) >= PARTIAL_CROWN_MIN_OUTLINE_PIXELS:
+                    hit = (float(score), center_x, center_y, template_index)
+                    if score >= PARTIAL_CROWN_MATCH_THRESHOLD:
+                        partial_hits.append(hit)
+                    elif edge_distance <= min(width, height) * PARTIAL_CROWN_EDGE_MARGIN:
+                        weak_partial_hits.append(hit)
+                cv2.rectangle(response,
+                            (max(0, x - suppression), max(0, y - suppression)),
+                            (min(response.shape[1] - 1, x + suppression),
+                            min(response.shape[0] - 1, y + suppression)),
+                            -1, thickness=-1)
+
+        # Require separate partial templates to agree before accepting weak edge hits.
+        for hit in weak_partial_hits:
+            if any(
+                other[3] != hit[3]
+                and (hit[1] - other[1]) ** 2 + (hit[2] - other[2]) ** 2
+                <= PARTIAL_CROWN_CONSENSUS_DISTANCE ** 2
+                for other in weak_partial_hits
+            ):
+                partial_hits.append(hit)
+
         min_distance = max(26.0, min(width, height) / self.grid_size * 0.19)
-        for hit in hits:
+        full_hits.sort(reverse=True)
+        selected_full: list[tuple[float, float, float]] = []
+        for hit in full_hits:
             if all((hit[1] - prior[1]) ** 2 + (hit[2] - prior[2]) ** 2 > min_distance ** 2
-                for prior in selected):
-                selected.append(hit)
+                for prior in selected_full):
+                selected_full.append(hit)
 
         cell_size = width / self.grid_size
-        for score, x, y, _, _ in selected:
+        selected_partial: list[tuple[float, float, float, int]] = []
+        for hit in sorted(partial_hits, reverse=True):
+            if all((hit[1] - prior[1]) ** 2 + (hit[2] - prior[2]) ** 2 > min_distance ** 2
+                for prior in selected_partial):
+                selected_partial.append(hit)
+
+        # A partial hit can correct a full hit that straddles the adjacent cell line.
+        retained_full: list[tuple[float, float, float]] = []
+        for hit in selected_full:
+            center_x, center_y = hit[1], hit[2]
+            cell_line_distances = (
+                [abs(center_x - index * cell_size) for index in range(1, self.grid_size)]
+                + [abs(center_y - index * cell_size) for index in range(1, self.grid_size)]
+            )
+            near_cell_line = (
+                bool(cell_line_distances)
+                and min(cell_line_distances) <= CROWN_GRID_LINE_TOLERANCE
+            )
+            replaced_by_partial = near_cell_line and any(
+                (partial[1] - center_x) ** 2 + (partial[2] - center_y) ** 2 <= min_distance ** 2
+                and (int(partial[1] / cell_size), int(partial[2] / cell_size))
+                != (int(center_x / cell_size), int(center_y / cell_size))
+                and partial[0] > hit[0]
+                for partial in selected_partial
+            )
+            if not replaced_by_partial:
+                retained_full.append(hit)
+
+        for score, x, y in retained_full:
             row = min(self.grid_size - 1, max(0, int(y / cell_size)))
             column = min(self.grid_size - 1, max(0, int(x / cell_size)))
             print(f"pixel({x}, {y}) within square({row}, {column}) has crown score: {score}")
-            if counts[row][column] < 3:
-                counts[row][column] += 1
-            else:
-                print(f"pixel({x}, {y}) within square({row}, {column}) ignored, already has 3 crowns")
+
+            counts[row][column] = min(3, counts[row][column] + 1)
+
+        for score, x, y, _ in selected_partial:
+            row = min(self.grid_size - 1, max(0, int(y / cell_size)))
+            column = min(self.grid_size - 1, max(0, int(x / cell_size)))
+            duplicate = any(
+                int(full_x / cell_size) == column
+                and int(full_y / cell_size) == row
+                and (x - full_x) ** 2 + (y - full_y) ** 2 <= min_distance ** 2
+                for _, full_x, full_y in retained_full
+            )
+            if duplicate:
+                continue
+            print(f"pixel({x}, {y}) within square({row}, {column}) has crown score: {score}")
+            counts[row][column] = min(3, counts[row][column] + 1)
 
         return counts
 

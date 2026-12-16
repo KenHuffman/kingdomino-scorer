@@ -19,6 +19,86 @@ EXPECTED_UNKNOWN_CELLS = {
     "IMG_1454.JPG": {(5, 1), (5, 3)},
 }
 
+EXPECTED_CROWN_COUNTS = {
+    "IMG_1420.JPG": [
+        [0, 1, 0, 0, 0],
+        [0, 0, 0, 1, 0],
+        [1, 0, 0, 0, 0],
+        [0, 1, 1, 2, 0],
+        [2, 0, 0, 0, 0],
+    ],
+    "IMG_1421.JPG": [
+        [1, 1, 1, 1, 0],
+        [0, 0, 0, 0, 0],
+        [0, 1, 1, 0, 0],
+        [1, 0, 0, 0, 0],
+        [0, 1, 0, 0, 0],
+    ],
+    "IMG_1422.JPG": [
+        [0, 0, 0, 0, 1],
+        [1, 0, 2, 0, 0],
+        [2, 0, 0, 0, 2],
+        [1, 0, 1, 0, 2],
+        [0, 0, 1, 0, 0],
+    ],
+    "IMG_1423.JPG": [
+        [0, 0, 3, 0, 0],
+        [1, 0, 0, 0, 0],
+        [0, 1, 0, 0, 2],
+        [1, 0, 1, 0, 0],
+        [0, 0, 0, 0, 0],
+    ],
+    "IMG_1433.JPG": [
+        [0, 0, 0, 2, 0],
+        [1, 0, 0, 1, 0],
+        [0, 0, 0, 2, 2],
+        [1, 0, 0, 0, 2],
+        [0, 1, 0, 1, 0],
+    ],
+    "IMG_1441.JPG": [
+        [0, 1, 0, 2, 0],
+        [0, 0, 2, 0, 2],
+        [0, 0, 0, 0, 0],
+        [0, 1, 1, 0, 2],
+        [0, 0, 1, 0, 0],
+    ],
+    "IMG_1442.JPG": [
+        [0, 1, 0, 1, 0],
+        [0, 0, 0, 2, 0],
+        [1, 0, 0, 3, 0],
+        [0, 1, 0, 2, 0],
+        [0, 0, 2, 0, 1],
+    ],
+    "IMG_1443.JPG": [
+        [0, 0, 1, 0, 0],
+        [1, 0, 1, 0, 0],
+        [0, 1, 0, 0, 0],
+        [0, 0, 1, 0, 0],
+        [0, 0, 0, 0, 1],
+    ],
+    "IMG_1445.JPG": [
+        [0, 0, 0, 0, 1],
+        [0, 0, 0, 1, 0],
+        [1, 0, 0, 1, 0],
+        [1, 0, 0, 1, 0],
+        [0, 0, 0, 0, 1],
+    ],
+    "IMG_1453.JPG": [
+        [0, 0, 1, 0, 2],
+        [0, 0, 0, 1, 0],
+        [1, 0, 0, 0, 0],
+        [0, 0, 1, 0, 0],
+        [0, 2, 0, 0, 1],
+    ],
+    "IMG_1454.JPG": [
+        [0, 0, 1, 0, 0],
+        [0, 1, 0, 0, 0],
+        [0, 0, 0, 0, 0],
+        [0, 0, 0, 2, 0],
+        [0, 1, 0, 0, 1],
+    ],
+}
+
 
 class TerrainClassificationTests(unittest.TestCase):
     def setUp(self):
@@ -102,6 +182,33 @@ class TerrainClassificationTests(unittest.TestCase):
                 }
 
                 self.assertEqual(actual, expected)
+
+
+class CrownCountTests(unittest.TestCase):
+    def setUp(self):
+        self.detector = SquareDetector(5, np.zeros((1000, 1000, 3), dtype=np.uint8))
+
+    @patch.object(SquareDetector, "_crown_templates", return_value=([], []))
+    def test_find_crowns_returns_zero_grid_without_templates(self, *_):
+        np.testing.assert_array_equal(
+            self.detector._find_crowns(),
+            np.zeros((5, 5), dtype=int),
+        )
+
+    def test_sample_images_have_expected_crown_counts(self):
+        samples_dir = Path(__file__).parent.parent / "data" / "samples" / "boards" / "5x5"
+
+        for filename, expected in EXPECTED_CROWN_COUNTS.items():
+            with self.subTest(image=filename):
+                source = samples_dir / filename
+                rectifier = KingdomRectifier(5, read_image(source))
+                rectifier.detect_kingdom(source)
+                detector = SquareDetector(5, rectifier.rectify())
+
+                np.testing.assert_array_equal(
+                    detector._find_crowns(),
+                    np.asarray(expected, dtype=int),
+                )
 
 
 if __name__ == "__main__":
