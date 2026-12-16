@@ -93,19 +93,22 @@ class SquareDetector:
         for row in range(self.grid_size):
             for column in range(self.grid_size):
                 index = row * self.grid_size + column
+                is_empty = False
                 if index == start_index:
                     terrain, evidence, count = "Starting square", start_score, 0
-                elif self._is_empty_square(features[index]):
-                    terrain, evidence, count = "Empty", features[index].edge_density, 0
                 else:
                     terrain, evidence = self._classify_terrain(features[index], green_threshold)
-                    count = crowns[row][column]
+                    is_empty = terrain == "Unknown"
+                    if is_empty:
+                        terrain, evidence, count = "Empty", features[index].edge_density, 0
+                    else:
+                        count = crowns[row][column]
 
                 print(f"Square({row+1}, {column+1}) has terrain {terrain} with evidence {evidence}")
 
                 results.append(SquareResult(Position(row + 1, column + 1),
                                             terrain, count, index == start_index,
-                                            self._is_empty_square(features[index])))
+                                            is_empty))
         return results
 
     def _cell_bounds(self, row: int, column: int, size: int) -> tuple[int, int, int, int]:
@@ -181,9 +184,30 @@ class SquareDetector:
     def _classify_terrain(self, features: TerrainFeatures,
                         green_threshold: float | None) -> tuple[str, float]:
         """Estimate terrain from palette, using contrast to split brown terrains."""
-        # This code seems really arbitrary. Color histogram fitting might be better?
+
         shares = features.palette_shares
         water, field, green, swamp, mountain = [float(x) for x in shares]
+
+        # This Unknown detection code seems really arbitrary with lots of magic numbers.
+        textured_neutral_background = (
+            features.edge_density >= 0.28
+            and features.median_saturation < 70
+            and features.median_value < 185
+            and features.dark_brown_fraction < 0.05
+        )
+        bright_background = (
+            features.edge_density >= 0.28
+            and features.median_saturation < 70
+            and features.median_value >= 185
+            and features.dark_brown_fraction < 0.05
+        )
+        directional_wood = (
+            features.edge_density >= 0.28
+            and features.edge_orientation_concentration >= 0.24
+        )
+        if textured_neutral_background or bright_background or directional_wood:
+            return "Unknown", max(water, field, green, swamp, mountain)
+
         if water >= 0.16 and water >= field and water >= green:
             return "Water", water
         if field >= 0.16 and field >= green:
@@ -214,20 +238,6 @@ class SquareDetector:
             is_mountain = glare_mountain or dark_base_mountain or textured_mountain
             return ("Mountain" if is_mountain else "Swamp"), brown_score
         return "Unknown", max(water, field, green, swamp, mountain)
-
-    # TODO: this should not assume the surface a kingdom placed on is
-    # a wood tabletop or a bright background.
-    # Could a low score from classify_terrain() indicate an empty square?
-    # Could the unrectified image be used to better recognize colors of the background?
-    def _is_empty_square(self, features: TerrainFeatures) -> bool:
-        """Recognize exposed tabletop: bright glare or strongly directional wood grain."""
-        bright_background = (features.edge_density >= 0.28
-                            and features.median_saturation < 70
-                            and features.median_value >= 185
-                            and features.dark_brown_fraction < 0.05)
-        directional_wood = (features.edge_density >= 0.28
-                            and features.edge_orientation_concentration >= 0.24)
-        return bright_background or directional_wood
 
     def descriptors_for_cell(self, row: int, column: int, grid_size: int,
                             orb: cv2.ORB) -> np.ndarray | None:

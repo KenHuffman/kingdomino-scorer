@@ -98,7 +98,7 @@ class KingdomRectifier:
         best_quad = max(candidates, key=lambda q: self._grid_alignment_score(edges, q, self.grid_size))
         confidence = self._grid_alignment_score(edges, best_quad, self.grid_size)
 
-        # TODO: It would be fine if an exception were raised here when
+        # TODO: It would be fine if an exception were raised here if
         # one or more of the four corners are missing. No need to fudge the
         # cropped image.
 
