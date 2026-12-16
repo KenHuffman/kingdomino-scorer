@@ -16,6 +16,7 @@ import numpy as np
 
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
+CROWN_REFERENCE_CELL_SIZE = 240.0
 
 
 def read_image(path: Path) -> np.ndarray:
@@ -24,6 +25,17 @@ def read_image(path: Path) -> np.ndarray:
     image = cv2.imdecode(data, cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError(f"Could not read image: {path}")
+    return image
+
+
+def read_alpha_image(path: Path) -> np.ndarray:
+    """Read a BGRA image path, requiring an alpha channel."""
+    data = np.fromfile(path, dtype=np.uint8)
+    image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+    if image is None:
+        raise ValueError(f"Could not read image: {path}")
+    if image.ndim != 3 or image.shape[2] != 4:
+        raise ValueError(f"Expected an image with an alpha channel: {path}")
     return image
 
 
@@ -171,7 +183,7 @@ class KingdomRectifier:
         # Favor candidates with evidence across both axes and across most lines.
         return float(np.mean(supports) + 0.35 * np.percentile(supports, 25))
 
-    def rectify(self, pixels_per_square: int = 240) -> np.ndarray:
+    def rectify(self, pixels_per_square: int = int(CROWN_REFERENCE_CELL_SIZE)) -> np.ndarray:
         n = pixels_per_square * self.grid_size
         target = np.array([[0, 0], [n - 1, 0], [n - 1, n - 1], [0, n - 1]], np.float32)
         transform = cv2.getPerspectiveTransform(self.quad.astype(np.float32), target)
@@ -211,7 +223,7 @@ def main() -> int:
                         help="Directory for outline and rectified images")
     parser.add_argument("--grid-size", type=int, default=5,
                         help="Number of squares along each side (default: 5)")
-    parser.add_argument("--pixels-per-square", type=int, default=240,
+    parser.add_argument("--pixels-per-square", type=int, default=int(CROWN_REFERENCE_CELL_SIZE),
                         help="Output resolution per square (default: 240)")
     args = parser.parse_args()
 

@@ -2,10 +2,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from detect_squares import Position, SquareDetector, TerrainFeatures
-from rectify_kingdom import KingdomRectifier, read_image
+from rectify_kingdom import KingdomRectifier, read_alpha_image, read_image
 
 
 EXPECTED_UNKNOWN_CELLS = {
@@ -188,12 +189,65 @@ class CrownCountTests(unittest.TestCase):
     def setUp(self):
         self.detector = SquareDetector(5, np.zeros((1000, 1000, 3), dtype=np.uint8))
 
-    @patch.object(SquareDetector, "_crown_templates", return_value=([], []))
+    @patch.object(SquareDetector, "_crown_template", return_value=None)
     def test_find_crowns_returns_zero_grid_without_templates(self, *_):
         np.testing.assert_array_equal(
             self.detector._find_crowns(),
             np.zeros((5, 5), dtype=int),
         )
+
+    def test_find_crowns_detects_crown_with_85_percent_visible(self):
+        source = Path(__file__).parent.parent / "assets" / "templates" / "crown_with_alpha.png"
+        crown = read_alpha_image(source)
+        alpha = crown[:, :, 3].astype(np.float32) / 255.0
+        scale = 0.30
+        width = round(crown.shape[1] * scale)
+        height = round(crown.shape[0] * scale)
+        size = (width, height)
+        scaled_alpha = cv2.resize(alpha, size, interpolation=cv2.INTER_AREA)
+        scaled_premultiplied = cv2.resize(
+            crown[:, :, :3].astype(np.float32) * alpha[:, :, None],
+            size,
+            interpolation=cv2.INTER_AREA,
+        )
+        scaled_crown = np.zeros_like(scaled_premultiplied)
+        np.divide(
+            scaled_premultiplied,
+            scaled_alpha[:, :, None],
+            out=scaled_crown,
+            where=scaled_alpha[:, :, None] > 1e-8,
+        )
+
+        total_alpha = scaled_alpha.sum()
+        clipped_at_least_85 = max(
+            column
+            for column in range(width)
+            if scaled_alpha[:, column:].sum() / total_alpha >= 0.85
+        )
+        clipped_below_85 = min(
+            column
+            for column in range(width)
+            if scaled_alpha[:, column:].sum() / total_alpha < 0.85
+        )
+
+        for clipped_columns, expected_count in (
+            (clipped_at_least_85, 1),
+            (clipped_below_85, 0),
+        ):
+            with self.subTest(visible_fraction=scaled_alpha[:, clipped_columns:].sum() / total_alpha):
+                visible_alpha = scaled_alpha[:, clipped_columns:]
+                visible_crown = scaled_crown[:, clipped_columns:]
+                board = np.full((240, 240, 3), (55, 90, 45), dtype=np.uint8)
+                board[70:70 + height, :visible_alpha.shape[1]] = np.clip(
+                    visible_crown * visible_alpha[:, :, None]
+                    + board[70:70 + height, :visible_alpha.shape[1]]
+                    * (1 - visible_alpha[:, :, None]),
+                    0,
+                    255,
+                ).astype(np.uint8)
+
+                detector = SquareDetector(1, board)
+                np.testing.assert_array_equal(detector._find_crowns(), [[expected_count]])
 
     def test_sample_images_have_expected_crown_counts(self):
         samples_dir = Path(__file__).parent.parent / "data" / "samples" / "boards" / "5x5"

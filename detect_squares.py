@@ -2,8 +2,8 @@
 
 This is an initial classical-vision prototype. Terrain is estimated from HSV
 colors and texture contrast. It also labels vacant grid positions as Empty.
-Crowns are found by rotated template matching with extra edge-region examples
-from the sample boards. The unique starting square is matched against examples.
+Crowns are found by rotated, alpha-masked template matching. The unique starting
+square is matched against examples.
 """
 
 from __future__ import annotations
@@ -16,21 +16,16 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from rectify_kingdom import IMAGE_SUFFIXES, read_image
+from rectify_kingdom import IMAGE_SUFFIXES, CROWN_REFERENCE_CELL_SIZE, read_alpha_image, read_image
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = PROJECT_DIR / "assets" / "templates"
 TERRAIN_NAMES = ("Water", "Field", "Meadow", "Forest", "Swamp", "Mountain", "Empty")
 START_MATCH_THRESHOLD = 0.12
-CROWN_MATCH_THRESHOLD = 0.14
-PARTIAL_CROWN_MATCH_THRESHOLD = 0.32
-PARTIAL_CROWN_MIN_MATCH_THRESHOLD = 0.14
-PARTIAL_CROWN_OUTLINE_RADIUS = 15
-PARTIAL_CROWN_MIN_OUTLINE_PIXELS = 15
-PARTIAL_CROWN_EDGE_MARGIN = 0.05
-PARTIAL_CROWN_CONSENSUS_DISTANCE = 25.0
-CROWN_GRID_LINE_TOLERANCE = 10.0
+CROWN_MATCH_THRESHOLD = 0.55
+CROWN_MIN_VISIBLE_FRACTION = 0.85
+CROWN_TEMPLATE_SCALE_FACTORS = (0.24, 0.26, 0.28, 0.30, 0.32, 0.34, 0.36, 0.38)
 
 
 @dataclass(frozen=True, order=True)
@@ -57,6 +52,44 @@ class TerrainFeatures:
     dark_brown_fraction: float
     median_saturation: float
     median_value: float
+
+
+def _masked_template_match_scores(
+    image: np.ndarray,
+    template: np.ndarray,
+    mask: np.ndarray,
+) -> np.ndarray:
+    """Return masked normalized-correlation scores, including clipped placements."""
+    template_height, template_width = template.shape
+    pad = ((template_height - 1, template_height - 1),
+           (template_width - 1, template_width - 1))
+    padded_image = np.pad(image, pad)
+    visible = np.pad(np.ones_like(image), pad)
+
+    pixel_count = cv2.matchTemplate(visible, mask, cv2.TM_CCORR)
+    visible_fraction = pixel_count / mask.sum()
+    image_sum = cv2.matchTemplate(padded_image, mask, cv2.TM_CCORR)
+    image_square_sum = cv2.matchTemplate(padded_image * padded_image, mask, cv2.TM_CCORR)
+    template_sum = cv2.matchTemplate(visible, template * mask, cv2.TM_CCORR)
+    template_square_sum = cv2.matchTemplate(visible, template * template * mask, cv2.TM_CCORR)
+    product_sum = cv2.matchTemplate(padded_image, template * mask, cv2.TM_CCORR)
+
+    safe_pixel_count = np.maximum(pixel_count, 1e-8)
+    covariance = product_sum - image_sum * template_sum / safe_pixel_count
+    image_variance = np.maximum(
+        image_square_sum - image_sum * image_sum / safe_pixel_count,
+        0,
+    )
+    template_variance = np.maximum(
+        template_square_sum - template_sum * template_sum / safe_pixel_count,
+        0,
+    )
+    denominator = np.sqrt(image_variance * template_variance)
+    scores = np.full(denominator.shape, -1.0, dtype=np.float32)
+    valid_scores = (visible_fraction >= CROWN_MIN_VISIBLE_FRACTION) & (denominator > 1e-6)
+    np.divide(covariance, denominator, out=scores, where=valid_scores)
+    np.clip(scores, -1.0, 1.0, out=scores)
+    return scores
 
 
 def iter_input_images(path: Path) -> list[Path]:
@@ -293,163 +326,89 @@ class SquareDetector:
             return None, best_score
         return best_index, best_score
 
-    def _crown_templates(self) -> tuple[list[np.ndarray], list[np.ndarray]]:
-        path = TEMPLATE_DIR / "crown.png"
+    def _crown_template(self) -> np.ndarray | None:
+        path = TEMPLATE_DIR / "crown_with_alpha.png"
         if not path.exists():
-            return [], []
-        crown = read_image(path)
-        gray = cv2.cvtColor(crown, cv2.COLOR_BGR2GRAY)
-        edges = cv2.Canny(gray, 35, 110)
-        full = [np.rot90(edges, k).copy() for k in range(4)]
-        partial = []
-
-        # TODO: remove the partial template logic and the crown_edge files.
-        # Detecting crowns in images should not be dependent on particular previous
-        # image captures. Fix the generic crown detection logic instead.
-        # Perhaps crown.png should be cropped better with background transparency.
-
-        # These examples capture crown artwork near tile edges when the generic
-        # crown template does not match it reliably. They use a higher threshold.
-        for partial_path in sorted(TEMPLATE_DIR.glob("crown_edge_*.png")):
-            fragment = read_image(partial_path)
-            partial_gray = cv2.cvtColor(fragment, cv2.COLOR_BGR2GRAY)
-            partial.append(cv2.Canny(partial_gray, 35, 110))
-        return full, partial
+            raise ValueError(f"Crown template not found: {path}")
+        crown = read_alpha_image(path)
+        if not np.any(crown[:, :, 3]):
+            raise ValueError(f"Crown template has no visible pixels: {path}")
+        return crown
 
     def _find_crowns(self) -> list[list[int]]:
-        """Match crown contours at four rotations and assign each hit to a cell."""
+        """Find masked crown matches at four rotations and assign them to cells."""
         counts: list[list[int]] = [[0 for _ in range(self.grid_size)] for _ in range(self.grid_size)]
-        full_templates, partial_templates = self._crown_templates()
-        if not full_templates:
-            return counts
+        crown = self._crown_template()
 
-        gray = cv2.cvtColor(self.image, cv2.COLOR_BGR2GRAY)
-        edges = cv2.Canny(gray, 35, 110)
-        height, width = gray.shape
-        full_hits: list[tuple[float, float, float]] = []
-        for template in full_templates:
-            response = cv2.matchTemplate(edges, template, cv2.TM_CCOEFF_NORMED)
-            max_width = template.shape[1]
-            max_height = template.shape[0]
-            suppression = max(20, round(max(max_width, max_height) * 0.45))
-            for _ in range(100):
-                _, score, _, location = cv2.minMaxLoc(response)
-                if score < CROWN_MATCH_THRESHOLD:
-                    break
-                x, y = location
-                center_x = x + max_width / 2.0
-                center_y = y + max_height / 2.0
-                full_hits.append((float(score), center_x, center_y))
-                cv2.rectangle(response,
-                            (max(0, x - suppression), max(0, y - suppression)),
-                            (min(response.shape[1] - 1, x + suppression),
-                            min(response.shape[0] - 1, y + suppression)),
-                            -1, thickness=-1)
-
-        hsv = cv2.cvtColor(self.image, cv2.COLOR_BGR2HSV)
-        crown_outline = (hsv[:, :, 1] < 80) & (hsv[:, :, 2] >= 185)
-        partial_hits: list[tuple[float, float, float, int]] = []
-        weak_partial_hits: list[tuple[float, float, float, int]] = []
-        for template_index, template in enumerate(partial_templates):
-            response = cv2.matchTemplate(edges, template, cv2.TM_CCOEFF_NORMED)
-            max_width = template.shape[1]
-            max_height = template.shape[0]
-            suppression = max(20, round(max(max_width, max_height) * 0.45))
-            for _ in range(100):
-                _, score, _, location = cv2.minMaxLoc(response)
-                if score < PARTIAL_CROWN_MIN_MATCH_THRESHOLD:
-                    break
-                x, y = location
-                center_x = x + max_width / 2.0
-                center_y = y + max_height / 2.0
-                pixel_x = round(center_x)
-                pixel_y = round(center_y)
-                outline = crown_outline[
-                    max(0, pixel_y - PARTIAL_CROWN_OUTLINE_RADIUS):min(
-                        height, pixel_y + PARTIAL_CROWN_OUTLINE_RADIUS
-                    ),
-                    max(0, pixel_x - PARTIAL_CROWN_OUTLINE_RADIUS):min(
-                        width, pixel_x + PARTIAL_CROWN_OUTLINE_RADIUS
-                    ),
-                ]
-                edge_distance = min(center_x, center_y, width - center_x, height - center_y)
-                if np.count_nonzero(outline) >= PARTIAL_CROWN_MIN_OUTLINE_PIXELS:
-                    hit = (float(score), center_x, center_y, template_index)
-                    if score >= PARTIAL_CROWN_MATCH_THRESHOLD:
-                        partial_hits.append(hit)
-                    elif edge_distance <= min(width, height) * PARTIAL_CROWN_EDGE_MARGIN:
-                        weak_partial_hits.append(hit)
-                cv2.rectangle(response,
-                            (max(0, x - suppression), max(0, y - suppression)),
-                            (min(response.shape[1] - 1, x + suppression),
-                            min(response.shape[0] - 1, y + suppression)),
-                            -1, thickness=-1)
-
-        # Require separate partial templates to agree before accepting weak edge hits.
-        for hit in weak_partial_hits:
-            if any(
-                other[3] != hit[3]
-                and (hit[1] - other[1]) ** 2 + (hit[2] - other[2]) ** 2
-                <= PARTIAL_CROWN_CONSENSUS_DISTANCE ** 2
-                for other in weak_partial_hits
-            ):
-                partial_hits.append(hit)
-
-        min_distance = max(26.0, min(width, height) / self.grid_size * 0.19)
-        full_hits.sort(reverse=True)
-        selected_full: list[tuple[float, float, float]] = []
-        for hit in full_hits:
-            if all((hit[1] - prior[1]) ** 2 + (hit[2] - prior[2]) ** 2 > min_distance ** 2
-                for prior in selected_full):
-                selected_full.append(hit)
-
+        height, width = self.image.shape[:2]
         cell_size = width / self.grid_size
-        selected_partial: list[tuple[float, float, float, int]] = []
-        for hit in sorted(partial_hits, reverse=True):
-            if all((hit[1] - prior[1]) ** 2 + (hit[2] - prior[2]) ** 2 > min_distance ** 2
-                for prior in selected_partial):
-                selected_partial.append(hit)
+        target = cv2.cvtColor(self.image, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+        source_bgr = crown[:, :, :3].astype(np.float32)
+        source_alpha = crown[:, :, 3].astype(np.float32) / 255.0
+        premultiplied = source_bgr * source_alpha[:, :, None]
+        min_distance = max(26.0, min(width, height) / self.grid_size * 0.19)
+        peak_kernel_size = max(3, round(min_distance / 2) | 1)
+        peak_kernel = np.ones((peak_kernel_size, peak_kernel_size), dtype=np.uint8)
+        hits: list[tuple[float, float, float]] = []
 
-        # A partial hit can correct a full hit that straddles the adjacent cell line.
-        retained_full: list[tuple[float, float, float]] = []
-        for hit in selected_full:
-            center_x, center_y = hit[1], hit[2]
-            cell_line_distances = (
-                [abs(center_x - index * cell_size) for index in range(1, self.grid_size)]
-                + [abs(center_y - index * cell_size) for index in range(1, self.grid_size)]
+        for scale_factor in CROWN_TEMPLATE_SCALE_FACTORS:
+            scale = scale_factor * cell_size / CROWN_REFERENCE_CELL_SIZE
+            scaled_width = max(1, round(source_bgr.shape[1] * scale))
+            scaled_height = max(1, round(source_bgr.shape[0] * scale))
+            scaled_size = (scaled_width, scaled_height)
+            interpolation = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+            alpha = cv2.resize(source_alpha, scaled_size, interpolation=interpolation)
+            scaled_premultiplied = cv2.resize(
+                premultiplied, scaled_size, interpolation=interpolation
             )
-            near_cell_line = (
-                bool(cell_line_distances)
-                and min(cell_line_distances) <= CROWN_GRID_LINE_TOLERANCE
+            scaled_bgr = np.zeros_like(scaled_premultiplied)
+            np.divide(
+                scaled_premultiplied,
+                alpha[:, :, None],
+                out=scaled_bgr,
+                where=alpha[:, :, None] > 1e-8,
             )
-            replaced_by_partial = near_cell_line and any(
-                (partial[1] - center_x) ** 2 + (partial[2] - center_y) ** 2 <= min_distance ** 2
-                and (int(partial[1] / cell_size), int(partial[2] / cell_size))
-                != (int(center_x / cell_size), int(center_y / cell_size))
-                and partial[0] > hit[0]
-                for partial in selected_partial
+            template = (
+                cv2.cvtColor(np.clip(scaled_bgr, 0, 255).astype(np.uint8), cv2.COLOR_BGR2GRAY)
+                .astype(np.float32)
+                / 255.0
             )
-            if not replaced_by_partial:
-                retained_full.append(hit)
 
-        for score, x, y in retained_full:
+            for rotation in range(4):
+                rotated_template = np.rot90(template, rotation).copy()
+                rotated_mask = np.rot90(alpha, rotation).copy()
+                scores = _masked_template_match_scores(
+                    target,
+                    rotated_template,
+                    rotated_mask,
+                )
+                local_maxima = cv2.dilate(scores, peak_kernel)
+                peak_rows, peak_columns = np.where(
+                    (scores >= CROWN_MATCH_THRESHOLD)
+                    & (scores >= local_maxima - 1e-6)
+                )
+                template_height, template_width = rotated_template.shape
+                alpha_x, alpha_y, alpha_width, alpha_height = cv2.boundingRect(
+                    (rotated_mask > 0).astype(np.uint8)
+                )
+                for peak_row, peak_column in zip(peak_rows, peak_columns):
+                    template_x = peak_column - (template_width - 1)
+                    template_y = peak_row - (template_height - 1)
+                    center_x = template_x + alpha_x + alpha_width / 2.0
+                    center_y = template_y + alpha_y + alpha_height / 2.0
+                    hits.append((float(scores[peak_row, peak_column]), center_x, center_y))
+
+        selected: list[tuple[float, float, float]] = []
+        for hit in sorted(hits, reverse=True):
+            if all(
+                (hit[1] - prior[1]) ** 2 + (hit[2] - prior[2]) ** 2 > min_distance ** 2
+                for prior in selected
+            ):
+                selected.append(hit)
+
+        for score, x, y in selected:
             row = min(self.grid_size - 1, max(0, int(y / cell_size)))
             column = min(self.grid_size - 1, max(0, int(x / cell_size)))
-            print(f"pixel({x}, {y}) within square({row}, {column}) has crown score: {score}")
-
-            counts[row][column] = min(3, counts[row][column] + 1)
-
-        for score, x, y, _ in selected_partial:
-            row = min(self.grid_size - 1, max(0, int(y / cell_size)))
-            column = min(self.grid_size - 1, max(0, int(x / cell_size)))
-            duplicate = any(
-                int(full_x / cell_size) == column
-                and int(full_y / cell_size) == row
-                and (x - full_x) ** 2 + (y - full_y) ** 2 <= min_distance ** 2
-                for _, full_x, full_y in retained_full
-            )
-            if duplicate:
-                continue
             print(f"pixel({x}, {y}) within square({row}, {column}) has crown score: {score}")
             counts[row][column] = min(3, counts[row][column] + 1)
 
