@@ -51,21 +51,16 @@ class KingdomRectifier:
         small = cv2.resize(self.image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else self.image
         sh, sw = small.shape[:2]
 
-        # TODO: this assumes too much about the surrounding background.
-        # It can fail when the kingdom is on a patterned tablecloth or other busy
-        # background. It is possible to detect the board's 5x5 grid lines
-        # and crop around them? It is possible to detect when there are no edges
-        # expected for contour?
-
-        # GrabCut separates the colorful kingdom from the surrounding cloth, wood,
-        # or table. The photo edges are treated as background; users should keep the
-        # whole kingdom inside the frame with a little margin.
-        # THIS LOGIC FAILS WITH samples/boards/5x5/IMG_1453.JPG which is on a patterned tablecloth.
+        # GrabCut provides a coarse foreground estimate. Grid-line evidence below
+        # refines its boundary, including corners where an empty square blends into
+        # a patterned background.
         mask = np.zeros((sh, sw), np.uint8)
         background_model = np.zeros((1, 65), np.float64)
         foreground_model = np.zeros((1, 65), np.float64)
         margin = max(1, round(min(sh, sw) * 0.015))
         rectangle = (margin, margin, sw - 2 * margin, sh - 2 * margin)
+        # Fix GrabCut's random rectangle initialization so contour choice is repeatable.
+        cv2.setRNGSeed(0)
         cv2.grabCut(small, mask, rectangle, background_model, foreground_model, 2,
                     cv2.GC_INIT_WITH_RECT)
         foreground = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
@@ -113,26 +108,34 @@ class KingdomRectifier:
         # grid lines align substantially better with image edges.
         if self.grid_size > 2:
             p0, p1, p2, p3 = best_quad
-            step = float(self.grid_size - 1)
-            extensions = (
-                np.array([p0 - (p3 - p0) / step, p1, p2, p3]),
-                np.array([p0 - (p1 - p0) / step, p1, p2, p3]),
-                np.array([p0, p1 - (p2 - p1) / step, p2, p3]),
-                np.array([p0, p1 + (p1 - p0) / step, p2, p3]),
-                np.array([p0, p1, p2 + (p2 - p1) / step, p3]),
-                np.array([p0, p1, p2 + (p2 - p3) / step, p3]),
-                np.array([p0, p1, p2, p3 + (p3 - p0) / step]),
-                np.array([p0, p1, p2, p3 - (p2 - p3) / step]),
-            )
-            for extended_quad in extensions:
+            extension_candidates = []
+            # The coarse contour can span either N or N-1 cell intervals.
+            for step in (float(self.grid_size - 1), float(self.grid_size)):
+                extension_candidates.extend((
+                    np.array([p0 - (p3 - p0) / step, p1, p2, p3]),
+                    np.array([p0 - (p1 - p0) / step, p1, p2, p3]),
+                    np.array([p0, p1 - (p2 - p1) / step, p2, p3]),
+                    np.array([p0, p1 + (p1 - p0) / step, p2, p3]),
+                    np.array([p0, p1, p2 + (p2 - p1) / step, p3]),
+                    np.array([p0, p1, p2 + (p2 - p3) / step, p3]),
+                    np.array([p0, p1, p2, p3 + (p3 - p0) / step]),
+                    np.array([p0, p1, p2, p3 - (p2 - p3) / step]),
+                ))
+
+            scored_extensions = []
+            for extended_quad in extension_candidates:
                 if (np.any(extended_quad[:, 0] < 0) or np.any(extended_quad[:, 0] >= sw)
                         or np.any(extended_quad[:, 1] < 0) or np.any(extended_quad[:, 1] >= sh)
                         or not cv2.isContourConvex(np.round(extended_quad).astype(np.int32))):
                     continue
-                extended_score = self._grid_alignment_score(edges, extended_quad, self.grid_size)
-                if extended_score >= confidence + 0.12:
-                    best_quad = extended_quad
-                    confidence = extended_score
+                score = self._grid_alignment_score(edges, extended_quad, self.grid_size)
+                scored_extensions.append((score, extended_quad))
+
+            if scored_extensions:
+                extension_score, extension_quad = max(scored_extensions, key=lambda item: item[0])
+                if extension_score >= confidence + 0.12:
+                    best_quad = extension_quad
+                    confidence = extension_score
 
         print(f"OK {source.name}: grid evidence {confidence:.4f}")
         self.quad = best_quad / scale
