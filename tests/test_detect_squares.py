@@ -100,6 +100,86 @@ EXPECTED_CROWN_COUNTS = {
     ],
 }
 
+EXPECTED_TERRAINS = {
+    "IMG_1420.JPG": [
+        ["Forest", "Forest", "Forest", "Swamp", "Water"],
+        ["Forest", "Field", "Field", "Field", "Water"],
+        ["Forest", "Field", "Starting square", "Water", "Water"],
+        ["Field", "Field", "Field", "Meadow", "Water"],
+        ["Mountain", "Mountain", "Meadow", "Meadow", "Meadow"],
+    ],
+    "IMG_1421.JPG": [
+        ["Water", "Water", "Water", "Water", "Forest"],
+        ["Field", "Field", "Forest", "Forest", "Forest"],
+        ["Water", "Field", "Forest", "Forest", "Forest"],
+        ["Water", "Field", "Field", "Forest", "Forest"],
+        ["Forest", "Mountain", "Starting square", "Water", "Forest"],
+    ],
+    "IMG_1422.JPG": [
+        ["Forest", "Field", "Meadow", "Meadow", "Forest"],
+        ["Field", "Field", "Meadow", "Water", "Swamp"],
+        ["Swamp", "Field", "Starting square", "Field", "Swamp"],
+        ["Swamp", "Field", "Meadow", "Field", "Swamp"],
+        ["Meadow", "Field", "Swamp", "Swamp", "Swamp"],
+    ],
+    "IMG_1423.JPG": [
+        ["Field", "Field", "Mountain", "Field", "Swamp"],
+        ["Forest", "Field", "Field", "Field", "Swamp"],
+        ["Forest", "Forest", "Starting square", "Meadow", "Swamp"],
+        ["Water", "Water", "Meadow", "Meadow", "Meadow"],
+        ["Water", "Water", "Water", "Meadow", "Forest"],
+    ],
+    "IMG_1433.JPG": [
+        ["Meadow", "Field", "Field", "Meadow", "Empty"],
+        ["Meadow", "Field", "Field", "Swamp", "Swamp"],
+        ["Meadow", "Field", "Field", "Swamp", "Mountain"],
+        ["Forest", "Swamp", "Starting square", "Swamp", "Mountain"],
+        ["Forest", "Field", "Meadow", "Swamp", "Empty"],
+    ],
+    "IMG_1441.JPG": [
+        ["Forest", "Swamp", "Meadow", "Meadow", "Field"],
+        ["Forest", "Starting square", "Field", "Field", "Mountain"],
+        ["Field", "Water", "Water", "Swamp", "Swamp"],
+        ["Field", "Water", "Water", "Swamp", "Swamp"],
+        ["Water", "Water", "Water", "Swamp", "Field"],
+    ],
+    "IMG_1442.JPG": [
+        ["Field", "Swamp", "Swamp", "Mountain", "Field"],
+        ["Forest", "Forest", "Swamp", "Mountain", "Field"],
+        ["Forest", "Field", "Starting square", "Mountain", "Field"],
+        ["Forest", "Forest", "Meadow", "Mountain", "Meadow"],
+        ["Water", "Water", "Swamp", "Swamp", "Swamp"],
+    ],
+    "IMG_1443.JPG": [
+        ["Forest", "Forest", "Field", "Water", "Forest"],
+        ["Forest", "Field", "Field", "Meadow", "Forest"],
+        ["Forest", "Field", "Field", "Field", "Starting square"],
+        ["Meadow", "Field", "Field", "Swamp", "Swamp"],
+        ["Meadow", "Meadow", "Field", "Field", "Field"],
+    ],
+    "IMG_1445.JPG": [
+        ["Field", "Field", "Mountain", "Mountain", "Swamp"],
+        ["Field", "Water", "Water", "Water", "Field"],
+        ["Field", "Water", "Starting square", "Water", "Field"],
+        ["Field", "Water", "Water", "Water", "Field"],
+        ["Field", "Field", "Forest", "Forest", "Mountain"],
+    ],
+    "IMG_1453.JPG": [
+        ["Empty", "Water", "Forest", "Field", "Meadow"],
+        ["Water", "Water", "Forest", "Field", "Meadow"],
+        ["Water", "Water", "Starting square", "Field", "Meadow"],
+        ["Field", "Field", "Field", "Field", "Field"],
+        ["Swamp", "Mountain", "Swamp", "Empty", "Swamp"],
+    ],
+    "IMG_1454.JPG": [
+        ["Meadow", "Meadow", "Forest", "Forest", "Forest"],
+        ["Water", "Water", "Forest", "Forest", "Forest"],
+        ["Water", "Water", "Forest", "Field", "Field"],
+        ["Water", "Water", "Starting square", "Swamp", "Swamp"],
+        ["Empty", "Field", "Empty", "Swamp", "Field"],
+    ],
+}
+
 
 class TerrainClassificationTests(unittest.TestCase):
     def setUp(self):
@@ -181,6 +261,23 @@ class TerrainClassificationTests(unittest.TestCase):
                     for index, feature in enumerate(features)
                     if detector._classify_terrain(feature, green_threshold)[0] == "Unknown"
                 }
+
+                self.assertEqual(actual, expected)
+
+    def test_sample_images_have_expected_terrains(self):
+        samples_dir = Path(__file__).parent.parent / "data" / "samples" / "boards" / "5x5"
+
+        for filename, expected in EXPECTED_TERRAINS.items():
+            with self.subTest(image=filename):
+                source = samples_dir / filename
+                rectifier = KingdomRectifier(5, read_image(source))
+                rectifier.detect_kingdom(source)
+                detector = SquareDetector(5, rectifier.rectify())
+                results = detector.analyze_image(filename)
+                actual = [
+                    [results[row * 5 + column].terrain for column in range(5)]
+                    for row in range(5)
+                ]
 
                 self.assertEqual(actual, expected)
 

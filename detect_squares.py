@@ -54,44 +54,6 @@ class TerrainFeatures:
     median_value: float
 
 
-def _masked_template_match_scores(
-    image: np.ndarray,
-    template: np.ndarray,
-    mask: np.ndarray,
-) -> np.ndarray:
-    """Return masked normalized-correlation scores, including clipped placements."""
-    template_height, template_width = template.shape
-    pad = ((template_height - 1, template_height - 1),
-           (template_width - 1, template_width - 1))
-    padded_image = np.pad(image, pad)
-    visible = np.pad(np.ones_like(image), pad)
-
-    pixel_count = cv2.matchTemplate(visible, mask, cv2.TM_CCORR)
-    visible_fraction = pixel_count / mask.sum()
-    image_sum = cv2.matchTemplate(padded_image, mask, cv2.TM_CCORR)
-    image_square_sum = cv2.matchTemplate(padded_image * padded_image, mask, cv2.TM_CCORR)
-    template_sum = cv2.matchTemplate(visible, template * mask, cv2.TM_CCORR)
-    template_square_sum = cv2.matchTemplate(visible, template * template * mask, cv2.TM_CCORR)
-    product_sum = cv2.matchTemplate(padded_image, template * mask, cv2.TM_CCORR)
-
-    safe_pixel_count = np.maximum(pixel_count, 1e-8)
-    covariance = product_sum - image_sum * template_sum / safe_pixel_count
-    image_variance = np.maximum(
-        image_square_sum - image_sum * image_sum / safe_pixel_count,
-        0,
-    )
-    template_variance = np.maximum(
-        template_square_sum - template_sum * template_sum / safe_pixel_count,
-        0,
-    )
-    denominator = np.sqrt(image_variance * template_variance)
-    scores = np.full(denominator.shape, -1.0, dtype=np.float32)
-    valid_scores = (visible_fraction >= CROWN_MIN_VISIBLE_FRACTION) & (denominator > 1e-6)
-    np.divide(covariance, denominator, out=scores, where=valid_scores)
-    np.clip(scores, -1.0, 1.0, out=scores)
-    return scores
-
-
 def iter_input_images(path: Path) -> list[Path]:
     if path.is_file():
         return [path]
@@ -377,7 +339,7 @@ class SquareDetector:
             for rotation in range(4):
                 rotated_template = np.rot90(template, rotation).copy()
                 rotated_mask = np.rot90(alpha, rotation).copy()
-                scores = _masked_template_match_scores(
+                scores = self._masked_template_match_scores(
                     target,
                     rotated_template,
                     rotated_mask,
@@ -413,6 +375,44 @@ class SquareDetector:
             counts[row][column] = min(3, counts[row][column] + 1)
 
         return counts
+
+    def _masked_template_match_scores(
+        self,
+        image: np.ndarray,
+        template: np.ndarray,
+        mask: np.ndarray,
+    ) -> np.ndarray:
+        """Return masked normalized-correlation scores, including clipped placements."""
+        template_height, template_width = template.shape
+        pad = ((template_height - 1, template_height - 1),
+            (template_width - 1, template_width - 1))
+        padded_image = np.pad(image, pad)
+        visible = np.pad(np.ones_like(image), pad)
+
+        pixel_count = cv2.matchTemplate(visible, mask, cv2.TM_CCORR)
+        visible_fraction = pixel_count / mask.sum()
+        image_sum = cv2.matchTemplate(padded_image, mask, cv2.TM_CCORR)
+        image_square_sum = cv2.matchTemplate(padded_image * padded_image, mask, cv2.TM_CCORR)
+        template_sum = cv2.matchTemplate(visible, template * mask, cv2.TM_CCORR)
+        template_square_sum = cv2.matchTemplate(visible, template * template * mask, cv2.TM_CCORR)
+        product_sum = cv2.matchTemplate(padded_image, template * mask, cv2.TM_CCORR)
+
+        safe_pixel_count = np.maximum(pixel_count, 1e-8)
+        covariance = product_sum - image_sum * template_sum / safe_pixel_count
+        image_variance = np.maximum(
+            image_square_sum - image_sum * image_sum / safe_pixel_count,
+            0,
+        )
+        template_variance = np.maximum(
+            template_square_sum - template_sum * template_sum / safe_pixel_count,
+            0,
+        )
+        denominator = np.sqrt(image_variance * template_variance)
+        scores = np.full(denominator.shape, -1.0, dtype=np.float32)
+        valid_scores = (visible_fraction >= CROWN_MIN_VISIBLE_FRACTION) & (denominator > 1e-6)
+        np.divide(covariance, denominator, out=scores, where=valid_scores)
+        np.clip(scores, -1.0, 1.0, out=scores)
+        return scores
 
 
 def detect_from_file(path: Path, grid_size: int) -> list[SquareResult]:
