@@ -211,14 +211,40 @@ class SquareDetector:
 
         if water >= 0.16 and water >= field and water >= green:
             return "Water", water
+        threshold = green_threshold if green_threshold is not None else 125.0
+        muted_dark_green = (
+            features.green_brightness is not None
+            and green <= 0.16
+            and features.gray_stddev < 38
+            and features.median_value < 120
+            and (
+                features.green_brightness < threshold
+                or (
+                    features.green_brightness < 135
+                    and features.green_saturation is not None
+                    and features.green_saturation < 100
+                )
+            )
+        )
+        if muted_dark_green:
+            return "Forest", green
+        if (
+            green >= 0.16
+            and features.green_brightness is not None
+            and features.green_saturation is not None
+            and features.green_saturation < 60
+        ):
+            return "Forest", green
+        bright_green = (
+            features.green_brightness is not None
+            and features.green_brightness >= threshold
+            and green >= 0.05
+        )
+        if bright_green and (0.25 <= field < 0.45 or green >= 0.50):
+            return "Meadow", green
         if field >= 0.16 and field >= green:
             return "Field", field
         if green >= 0.16 and features.green_brightness is not None:
-            # Glare can brighten a dark forest while washing out its greens. Keep
-            # those low-saturation leaves on the Forest side of the split.
-            if features.green_saturation is not None and features.green_saturation < 60:
-                return "Forest", green
-            threshold = green_threshold if green_threshold is not None else 125.0
             return ("Meadow" if features.green_brightness >= threshold else "Forest"), green
         brown_score = max(swamp, mountain)
         if brown_score >= 0.18:
@@ -227,7 +253,14 @@ class SquareDetector:
             glare_mountain = (features.median_saturation < 42
                             and features.median_value > 180
                             and features.edge_density >= 0.16)
-            dark_base_mountain = features.dark_brown_fraction >= 0.55
+            dark_base_mountain = (
+                features.dark_brown_fraction >= 0.55
+                and features.gray_stddev >= 38
+            ) or (
+                features.dark_brown_fraction >= 0.50
+                and mountain >= swamp
+                and features.gray_stddev >= 38
+            )
             textured_mountain = (
                 (features.gray_stddev >= 45
                 and features.edge_density >= 0.15
@@ -235,6 +268,13 @@ class SquareDetector:
                 or (features.gray_stddev >= 55
                     and features.edge_density >= 0.18
                     and features.dark_brown_fraction >= 0.35)
+                or (features.gray_stddev >= 55
+                    and features.edge_density >= 0.16
+                    and mountain >= 0.10
+                    and features.median_saturation < 70)
+                or (features.gray_stddev >= 45
+                    and features.edge_density >= 0.28
+                    and mountain >= swamp)
             )
             is_mountain = glare_mountain or dark_base_mountain or textured_mountain
             return ("Mountain" if is_mountain else "Swamp"), brown_score
