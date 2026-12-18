@@ -31,7 +31,7 @@ There are only 48 dominos in the game, so there only 96 possible squares and the
 
 Some of these terrain squares have one to three yellow crown images on the edge of the square.
 
-Each player will have a single "starting square" on their board that does not contribute to the score.
+Each player will have a single "Castle" on their board that does not contribute to the score.
 
 It is possible that a completed grid will have one or more squares missing.
 
@@ -43,7 +43,7 @@ I will need an open source software library, or multiple libraries if necessary,
 - Detect the position of a square 5x5 (or 7x7) grid within an image.
 - Perform perspective correction of the grid, if necessary for further processing, if the picture was taken at an angle.
 - With some sort of image color matching process, determine the relative position, terrain type, and crown count of each square.
-- Determine which square in the grid is the special single starting square and not part a terrain domino.
+- Determine which square in the grid is the special single Castle and not part a terrain domino.
 
 If necessary I can provide images for each of the possible squares for matching purposes, although the orientation of the square in the grid may have the image rotated 90, 180, ot 270 degrees.
 

@@ -1,4 +1,4 @@
-"""Detect terrain, crowns, and starting squares in rectified boards.
+"""Detect terrain, crowns, and Castle in rectified boards.
 
 This is an initial classical-vision prototype. Terrain is estimated from HSV
 colors and texture contrast. It also labels vacant grid positions as Empty.
@@ -96,7 +96,7 @@ class SquareDetector:
                 index = row * self.grid_size + column
                 is_empty = False
                 if index == start_index:
-                    terrain, evidence, count = "Starting square", start_score, 0
+                    terrain, evidence, count = "Castle", start_score, 0
                 else:
                     terrain, evidence = self._classify_terrain(features[index], green_threshold)
                     is_empty = terrain == "Unknown"
@@ -328,7 +328,7 @@ class SquareDetector:
             return None, best_score
         return best_index, best_score
 
-    def _crown_template(self) -> np.ndarray | None:
+    def _crown_template(self) -> np.ndarray:
         path = TEMPLATE_DIR / "crown_with_alpha.png"
         if not path.exists():
             raise ValueError(f"Crown template not found: {path}")

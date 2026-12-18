@@ -12,8 +12,6 @@ from detect_squares import SquareResult, Position
 
 
 TERRAINS = {"Water", "Field", "Meadow", "Forest", "Swamp", "Mountain"}
-START_LABELS = {"starting square", "start", "castle"}
-EMPTY_LABELS = {"empty", "gap"}
 NEIGHBORS = ((-1, 0), (1, 0), (0, -1), (0, 1))
 
 @dataclass
@@ -111,19 +109,17 @@ class SquareScorer:
                 raise ScoreInputError(f"{image_name}: duplicate square at ({position.row}, {position.column})")
 
             terrain = square.terrain
-            terrain_label = terrain.strip().lower()
-            is_start = square.is_start or terrain_label in START_LABELS
 
             by_position[position] = square
-            if is_start:
+            if square.is_start:
                 start_positions.append(position)
 
         if not by_position:
             raise ScoreInputError(f"{image_name}: board contains no squares")
         if len(start_positions) > 1:
-            raise ScoreInputError(f"{image_name}: found more than one starting square")
+            raise ScoreInputError(f"{image_name}: found more than one Castle")
         if len(start_positions) == 0:
-            raise ScoreInputError(f"{image_name}: no starting square found")
+            raise ScoreInputError(f"{image_name}: no Castle found")
 
         unvisited = {
             position_index for position_index, square in by_position.items()

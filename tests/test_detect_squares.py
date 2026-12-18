@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import cv2
@@ -104,7 +105,7 @@ EXPECTED_TERRAINS = {
     "IMG_1420.JPG": [
         ["Forest", "Forest", "Forest", "Swamp", "Water"],
         ["Forest", "Field", "Field", "Field", "Water"],
-        ["Forest", "Field", "Starting square", "Water", "Water"],
+        ["Forest", "Field", "Castle", "Water", "Water"],
         ["Field", "Field", "Field", "Meadow", "Water"],
         ["Mountain", "Mountain", "Meadow", "Meadow", "Meadow"],
     ],
@@ -113,19 +114,19 @@ EXPECTED_TERRAINS = {
         ["Field", "Field", "Forest", "Forest", "Forest"],
         ["Water", "Field", "Forest", "Forest", "Forest"],
         ["Water", "Field", "Field", "Forest", "Forest"],
-        ["Forest", "Mountain", "Starting square", "Water", "Forest"],
+        ["Forest", "Mountain", "Castle", "Water", "Forest"],
     ],
     "IMG_1422.JPG": [
         ["Forest", "Field", "Meadow", "Meadow", "Forest"],
         ["Field", "Field", "Meadow", "Water", "Swamp"],
-        ["Swamp", "Field", "Starting square", "Field", "Mountain"],
+        ["Swamp", "Field", "Castle", "Field", "Mountain"],
         ["Swamp", "Field", "Meadow", "Field", "Mountain"],
         ["Meadow", "Field", "Swamp", "Swamp", "Swamp"],
     ],
     "IMG_1423.JPG": [
         ["Field", "Field", "Mountain", "Field", "Swamp"],
         ["Forest", "Field", "Field", "Field", "Swamp"],
-        ["Forest", "Forest", "Starting square", "Meadow", "Swamp"],
+        ["Forest", "Forest", "Castle", "Meadow", "Swamp"],
         ["Water", "Water", "Meadow", "Meadow", "Meadow"],
         ["Water", "Water", "Water", "Meadow", "Forest"],
     ],
@@ -133,12 +134,12 @@ EXPECTED_TERRAINS = {
         ["Meadow", "Field", "Field", "Meadow", "Empty"],
         ["Meadow", "Field", "Field", "Swamp", "Swamp"],
         ["Meadow", "Field", "Field", "Swamp", "Mountain"],
-        ["Forest", "Swamp", "Starting square", "Swamp", "Mountain"],
+        ["Forest", "Swamp", "Castle", "Swamp", "Mountain"],
         ["Forest", "Field", "Meadow", "Swamp", "Empty"],
     ],
     "IMG_1441.JPG": [
         ["Forest", "Forest", "Meadow", "Meadow", "Field"],
-        ["Forest", "Starting square", "Meadow", "Field", "Mountain"],
+        ["Forest", "Castle", "Meadow", "Field", "Mountain"],
         ["Field", "Water", "Water", "Swamp", "Swamp"],
         ["Field", "Water", "Water", "Forest", "Swamp"],
         ["Water", "Water", "Water", "Forest", "Field"],
@@ -146,28 +147,28 @@ EXPECTED_TERRAINS = {
     "IMG_1442.JPG": [
         ["Field", "Swamp", "Swamp", "Mountain", "Field"],
         ["Forest", "Forest", "Swamp", "Mountain", "Field"],
-        ["Forest", "Field", "Starting square", "Mountain", "Field"],
+        ["Forest", "Field", "Castle", "Mountain", "Field"],
         ["Forest", "Forest", "Meadow", "Mountain", "Meadow"],
         ["Water", "Water", "Swamp", "Swamp", "Swamp"],
     ],
     "IMG_1443.JPG": [
         ["Forest", "Forest", "Field", "Water", "Forest"],
         ["Forest", "Field", "Field", "Meadow", "Forest"],
-        ["Forest", "Field", "Field", "Field", "Starting square"],
+        ["Forest", "Field", "Field", "Field", "Castle"],
         ["Meadow", "Field", "Field", "Mountain", "Swamp"],
         ["Meadow", "Meadow", "Field", "Field", "Field"],
     ],
     "IMG_1445.JPG": [
         ["Field", "Field", "Forest", "Forest", "Forest"],
         ["Meadow", "Water", "Water", "Water", "Field"],
-        ["Meadow", "Water", "Starting square", "Water", "Field"],
+        ["Meadow", "Water", "Castle", "Water", "Field"],
         ["Meadow", "Water", "Water", "Water", "Field"],
         ["Field", "Field", "Forest", "Forest", "Forest"],
     ],
     "IMG_1453.JPG": [
         ["Empty", "Water", "Forest", "Field", "Meadow"],
         ["Water", "Water", "Forest", "Field", "Meadow"],
-        ["Water", "Water", "Starting square", "Field", "Meadow"],
+        ["Water", "Water", "Castle", "Field", "Meadow"],
         ["Field", "Field", "Field", "Field", "Field"],
         ["Swamp", "Mountain", "Mountain", "Empty", "Swamp"],
     ],
@@ -175,7 +176,7 @@ EXPECTED_TERRAINS = {
         ["Meadow", "Meadow", "Forest", "Forest", "Forest"],
         ["Water", "Water", "Forest", "Forest", "Forest"],
         ["Water", "Water", "Forest", "Field", "Field"],
-        ["Water", "Water", "Starting square", "Swamp", "Swamp"],
+        ["Water", "Water", "Castle", "Swamp", "Swamp"],
         ["Empty", "Field", "Empty", "Swamp", "Field"],
     ],
 }
@@ -286,12 +287,24 @@ class CrownCountTests(unittest.TestCase):
     def setUp(self):
         self.detector = SquareDetector(5, np.zeros((1000, 1000, 3), dtype=np.uint8))
 
-    @patch.object(SquareDetector, "_crown_template", return_value=None)
-    def test_find_crowns_returns_zero_grid_without_templates(self, *_):
-        np.testing.assert_array_equal(
-            self.detector._find_crowns(),
-            np.zeros((5, 5), dtype=int),
-        )
+    def test_crown_template_loads_required_asset(self):
+        crown = self.detector._crown_template()
+
+        self.assertEqual(crown.shape[2], 4)
+        self.assertTrue(np.any(crown[:, :, 3]))
+
+    def test_crown_template_raises_if_missing(self):
+        with TemporaryDirectory() as directory:
+            with patch("detect_squares.TEMPLATE_DIR", Path(directory)):
+                with self.assertRaisesRegex(ValueError, "Crown template not found"):
+                    self.detector._crown_template()
+
+    def test_crown_template_raises_if_unreadable(self):
+        with TemporaryDirectory() as directory:
+            Path(directory, "crown_with_alpha.png").write_bytes(b"not a PNG")
+            with patch("detect_squares.TEMPLATE_DIR", Path(directory)):
+                with self.assertRaisesRegex(ValueError, "Could not read image"):
+                    self.detector._crown_template()
 
     def test_find_crowns_detects_crown_with_85_percent_visible(self):
         source = Path(__file__).parent.parent / "assets" / "templates" / "crown_with_alpha.png"
