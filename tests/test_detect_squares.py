@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from detect_squares import (
+    CrownTemplateLibrary,
     Position,
     SquareDetector,
     TerrainFeatures,
@@ -296,9 +297,26 @@ class TerrainClassificationTests(unittest.TestCase):
 class CrownCountTests(unittest.TestCase):
     def setUp(self):
         self.detector = SquareDetector(5, np.zeros((1000, 1000, 3), dtype=np.uint8))
+        CrownTemplateLibrary.clear()
+
+    def test_crown_template_library_reuses_prepared_templates(self):
+        CrownTemplateLibrary.clear()
+        first = CrownTemplateLibrary.prepared_templates(
+            Path("assets/templates"),
+            (0.30, 0.32),
+            240.0,
+        )
+        second = CrownTemplateLibrary.prepared_templates(
+            Path("assets/templates"),
+            (0.30, 0.32),
+            240.0,
+        )
+
+        self.assertIs(first, second)
+        self.assertEqual(len(first), 8)
 
     def test_crown_template_loads_required_asset(self):
-        crown = self.detector._crown_template()
+        crown = CrownTemplateLibrary.load_crown_template(Path("assets/templates"))
 
         self.assertEqual(crown.shape[2], 4)
         self.assertTrue(np.any(crown[:, :, 3]))
@@ -307,14 +325,14 @@ class CrownCountTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             with patch("detect_squares.TEMPLATE_DIR", Path(directory)):
                 with self.assertRaisesRegex(ValueError, "Crown template not found"):
-                    self.detector._crown_template()
+                    CrownTemplateLibrary.load_crown_template(Path(directory))
 
     def test_crown_template_raises_if_unreadable(self):
         with TemporaryDirectory() as directory:
             Path(directory, "crown_with_alpha.png").write_bytes(b"not a PNG")
             with patch("detect_squares.TEMPLATE_DIR", Path(directory)):
                 with self.assertRaisesRegex(ValueError, "Could not read image"):
-                    self.detector._crown_template()
+                    CrownTemplateLibrary.load_crown_template(Path(directory))
 
     def test_find_crowns_detects_crown_with_85_percent_visible(self):
         source = Path(__file__).parent.parent / "assets" / "templates" / "crown_with_alpha.png"

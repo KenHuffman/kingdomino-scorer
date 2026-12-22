@@ -13,6 +13,8 @@ import json
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from threading import RLock
+from time import perf_counter
 
 import cv2
 import numpy as np
@@ -46,7 +48,94 @@ class TerrainType(str, Enum):
 START_MATCH_THRESHOLD = 0.12
 CROWN_MATCH_THRESHOLD = 0.55
 CROWN_MIN_VISIBLE_FRACTION = 0.85
-CROWN_TEMPLATE_SCALE_FACTORS = (0.24, 0.26, 0.28, 0.30, 0.32, 0.34, 0.36, 0.38)
+CROWN_TEMPLATE_SCALE_FACTORS = (0.30, 0.32)
+
+
+class CrownTemplateLibrary:
+    """Prepare and reuse scaled, rotated crown templates across detectors."""
+
+    _lock = RLock()
+    _source: dict[Path, np.ndarray] = {}
+    _prepared: dict[
+        tuple[Path, tuple[float, ...], float],
+        tuple[tuple[float, np.ndarray, np.ndarray], ...],
+    ] = {}
+
+    @classmethod
+    def load_crown_template(cls, template_dir: Path) -> np.ndarray:
+        with cls._lock:
+            if template_dir not in cls._source:
+                path = template_dir / "crown_with_alpha.png"
+                if not path.exists():
+                    raise ValueError(f"Crown template not found: {path}")
+                crown = read_alpha_image(path)
+                if not np.any(crown[:, :, 3]):
+                    raise ValueError("Crown template has no visible pixels")
+                cls._source[template_dir] = crown
+            return cls._source[template_dir]
+
+    @classmethod
+    def prepared_templates(
+        cls,
+        template_dir: Path,
+        scale_factors: tuple[float, ...],
+        cell_size: float,
+    ) -> tuple[tuple[float, np.ndarray, np.ndarray], ...]:
+        key = (template_dir, scale_factors, cell_size)
+        with cls._lock:
+            prepared = cls._prepared.get(key)
+            if prepared is not None:
+                return prepared
+
+            crown = cls.load_crown_template(template_dir)
+            source_bgr = crown[:, :, :3].astype(np.float32)
+            source_alpha = crown[:, :, 3].astype(np.float32) / 255.0
+            premultiplied = source_bgr * source_alpha[:, :, None]
+            templates: list[tuple[float, np.ndarray, np.ndarray]] = []
+
+            for scale_factor in scale_factors:
+                scale = scale_factor * cell_size / CROWN_REFERENCE_CELL_SIZE
+                scaled_width = max(1, round(source_bgr.shape[1] * scale))
+                scaled_height = max(1, round(source_bgr.shape[0] * scale))
+                scaled_size = (scaled_width, scaled_height)
+                interpolation = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+                alpha = cv2.resize(source_alpha, scaled_size, interpolation=interpolation)
+                scaled_premultiplied = cv2.resize(
+                    premultiplied,
+                    scaled_size,
+                    interpolation=interpolation,
+                )
+                scaled_bgr = np.zeros_like(scaled_premultiplied)
+                np.divide(
+                    scaled_premultiplied,
+                    alpha[:, :, None],
+                    out=scaled_bgr,
+                    where=alpha[:, :, None] > 1e-8,
+                )
+                template = (
+                    cv2.cvtColor(
+                        np.clip(scaled_bgr, 0, 255).astype(np.uint8),
+                        cv2.COLOR_BGR2GRAY,
+                    ).astype(np.float32)
+                    / 255.0
+                )
+
+                for rotation in range(4):
+                    templates.append((
+                        scale_factor,
+                        np.rot90(template, rotation).copy(),
+                        np.rot90(alpha, rotation).copy(),
+                    ))
+
+            prepared = tuple(templates)
+            cls._prepared[key] = prepared
+            return prepared
+
+    @classmethod
+    def clear(cls) -> None:
+        with cls._lock:
+            cls._source.clear()
+            cls._prepared.clear()
 
 
 @dataclass(frozen=True, order=True)
@@ -349,79 +438,56 @@ class SquareDetector:
             return None, best_score
         return best_index, best_score
 
-    def _crown_template(self) -> np.ndarray:
-        path = TEMPLATE_DIR / "crown_with_alpha.png"
-        if not path.exists():
-            raise ValueError(f"Crown template not found: {path}")
-        crown = read_alpha_image(path)
-        if not np.any(crown[:, :, 3]):
-            raise ValueError(f"Crown template has no visible pixels: {path}")
-        return crown
-
     def _find_crowns(self) -> list[list[int]]:
         """Find masked crown matches at four rotations and assign them to cells."""
         counts: list[list[int]] = [[0 for _ in range(self.grid_size)] for _ in range(self.grid_size)]
-        crown = self._crown_template()
 
         height, width = self.image.shape[:2]
         cell_size = width / self.grid_size
         target = cv2.cvtColor(self.image, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-        source_bgr = crown[:, :, :3].astype(np.float32)
-        source_alpha = crown[:, :, 3].astype(np.float32) / 255.0
-        premultiplied = source_bgr * source_alpha[:, :, None]
         min_distance = max(26.0, min(width, height) / self.grid_size * 0.19)
         peak_kernel_size = max(3, round(min_distance / 2) | 1)
         peak_kernel = np.ones((peak_kernel_size, peak_kernel_size), dtype=np.uint8)
-        hits: list[tuple[float, float, float]] = []
+        hits: list[tuple[float, float, float, float]] = []
 
-        for scale_factor in CROWN_TEMPLATE_SCALE_FACTORS:
-            scale = scale_factor * cell_size / CROWN_REFERENCE_CELL_SIZE
-            scaled_width = max(1, round(source_bgr.shape[1] * scale))
-            scaled_height = max(1, round(source_bgr.shape[0] * scale))
-            scaled_size = (scaled_width, scaled_height)
-            interpolation = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
-            alpha = cv2.resize(source_alpha, scaled_size, interpolation=interpolation)
-            scaled_premultiplied = cv2.resize(
-                premultiplied, scaled_size, interpolation=interpolation
-            )
-            scaled_bgr = np.zeros_like(scaled_premultiplied)
-            np.divide(
-                scaled_premultiplied,
-                alpha[:, :, None],
-                out=scaled_bgr,
-                where=alpha[:, :, None] > 1e-8,
-            )
-            template = (
-                cv2.cvtColor(np.clip(scaled_bgr, 0, 255).astype(np.uint8), cv2.COLOR_BGR2GRAY)
-                .astype(np.float32)
-                / 255.0
-            )
+        preparation_started = perf_counter()
+        prepared_templates = CrownTemplateLibrary.prepared_templates(
+            TEMPLATE_DIR,
+            CROWN_TEMPLATE_SCALE_FACTORS,
+            cell_size,
+        )
+        preparation_elapsed = perf_counter() - preparation_started
 
-            for rotation in range(4):
-                rotated_template = np.rot90(template, rotation).copy()
-                rotated_mask = np.rot90(alpha, rotation).copy()
-                scores = self._masked_template_match_scores(
-                    target,
-                    rotated_template,
-                    rotated_mask,
-                )
-                local_maxima = cv2.dilate(scores, peak_kernel)
-                peak_rows, peak_columns = np.where(
-                    (scores >= CROWN_MATCH_THRESHOLD)
-                    & (scores >= local_maxima - 1e-6)
-                )
-                template_height, template_width = rotated_template.shape
-                alpha_x, alpha_y, alpha_width, alpha_height = cv2.boundingRect(
-                    (rotated_mask > 0).astype(np.uint8)
-                )
-                for peak_row, peak_column in zip(peak_rows, peak_columns):
-                    template_x = peak_column - (template_width - 1)
-                    template_y = peak_row - (template_height - 1)
-                    center_x = template_x + alpha_x + alpha_width / 2.0
-                    center_y = template_y + alpha_y + alpha_height / 2.0
-                    hits.append((float(scores[peak_row, peak_column]), center_x, center_y))
+        matching_started = perf_counter()
+        for scale_factor, rotated_template, rotated_mask in prepared_templates:
+            scores = self._masked_template_match_scores(
+                target,
+                rotated_template,
+                rotated_mask,
+            )
+            local_maxima = cv2.dilate(scores, peak_kernel)
+            peak_rows, peak_columns = np.where(
+                (scores >= CROWN_MATCH_THRESHOLD)
+                & (scores >= local_maxima - 1e-6)
+            )
+            template_height, template_width = rotated_template.shape
+            alpha_x, alpha_y, alpha_width, alpha_height = cv2.boundingRect(
+                (rotated_mask > 0).astype(np.uint8)
+            )
+            for peak_row, peak_column in zip(peak_rows, peak_columns):
+                template_x = peak_column - (template_width - 1)
+                template_y = peak_row - (template_height - 1)
+                center_x = template_x + alpha_x + alpha_width / 2.0
+                center_y = template_y + alpha_y + alpha_height / 2.0
+                hits.append((
+                    float(scores[peak_row, peak_column]),
+                    center_x,
+                    center_y,
+                    scale_factor,
+                ))
+        matching_elapsed = perf_counter() - matching_started
 
-        selected: list[tuple[float, float, float]] = []
+        selected: list[tuple[float, float, float, float]] = []
         for hit in sorted(hits, reverse=True):
             if all(
                 (hit[1] - prior[1]) ** 2 + (hit[2] - prior[2]) ** 2 > min_distance ** 2
@@ -429,7 +495,24 @@ class SquareDetector:
             ):
                 selected.append(hit)
 
-        for score, x, y in selected:
+        selected_by_scale = {
+            scale_factor: sum(hit[3] == scale_factor for hit in selected)
+            for scale_factor in CROWN_TEMPLATE_SCALE_FACTORS
+        }
+        self.last_crown_scale_matches = selected_by_scale
+        print(
+            "CROWN SCALE MATCHES: "
+            + ", ".join(
+                f"{scale_factor:.2f}={count}"
+                for scale_factor, count in selected_by_scale.items()
+            )
+        )
+        print(
+            f"CROWN TIMING: prepare={preparation_elapsed:.3f}s "
+            f"match={matching_elapsed:.3f}s"
+        )
+
+        for score, x, y, _scale_factor in selected:
             row = min(self.grid_size - 1, max(0, int(y / cell_size)))
             column = min(self.grid_size - 1, max(0, int(x / cell_size)))
             print(f"pixel({x}, {y}) within square({row}, {column}) has crown score: {score}")
