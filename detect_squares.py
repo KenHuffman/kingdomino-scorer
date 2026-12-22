@@ -24,7 +24,7 @@ PROJECT_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = PROJECT_DIR / "assets" / "templates"
 
 
-class TerrainName(str, Enum):
+class TerrainType(str, Enum):
     """Names of terrains that can appear in detection and scoring results."""
 
     WATER = "Water"
@@ -36,6 +36,12 @@ class TerrainName(str, Enum):
     EMPTY = "Empty"
     CASTLE = "Castle"
     UNKNOWN = "Unknown"
+
+    def __str__(self) -> str:
+        return self.value
+
+    def __format__(self, format_spec: str) -> str:
+        return format(self.value, format_spec)
 
 START_MATCH_THRESHOLD = 0.12
 CROWN_MATCH_THRESHOLD = 0.55
@@ -51,7 +57,7 @@ class Position:
 @dataclass
 class SquareResult:
     position: Position
-    terrain: TerrainName
+    terrain: TerrainType
     crowns: int
     is_start: bool = False
     is_empty: bool = False
@@ -111,12 +117,12 @@ class SquareDetector:
                 index = row * self.grid_size + column
                 is_empty = False
                 if index == start_index:
-                    terrain, evidence, count = TerrainName.CASTLE, start_score, 0
+                    terrain, evidence, count = TerrainType.CASTLE, start_score, 0
                 else:
                     terrain, evidence = self._classify_terrain(features[index], green_threshold)
-                    is_empty = terrain == TerrainName.UNKNOWN
+                    is_empty = terrain == TerrainType.UNKNOWN
                     if is_empty:
-                        terrain, evidence, count = TerrainName.EMPTY, features[index].edge_density, 0
+                        terrain, evidence, count = TerrainType.EMPTY, features[index].edge_density, 0
                     else:
                         count = crowns[row][column]
 
@@ -222,10 +228,10 @@ class SquareDetector:
             and features.edge_orientation_concentration >= 0.24
         )
         if textured_neutral_background or bright_background or directional_wood:
-            return TerrainName.UNKNOWN, max(water, field, green, swamp, mountain)
+            return TerrainType.UNKNOWN, max(water, field, green, swamp, mountain)
 
         if water >= 0.16 and water >= field and water >= green:
-            return TerrainName.WATER, water
+            return TerrainType.WATER, water
         threshold = green_threshold if green_threshold is not None else 125.0
         muted_dark_green = (
             features.green_brightness is not None
@@ -242,25 +248,25 @@ class SquareDetector:
             )
         )
         if muted_dark_green:
-            return TerrainName.FOREST, green
+            return TerrainType.FOREST, green
         if (
             green >= 0.16
             and features.green_brightness is not None
             and features.green_saturation is not None
             and features.green_saturation < 60
         ):
-            return TerrainName.FOREST, green
+            return TerrainType.FOREST, green
         bright_green = (
             features.green_brightness is not None
             and features.green_brightness >= threshold
             and green >= 0.05
         )
         if bright_green and (0.25 <= field < 0.45 or green >= 0.50):
-            return TerrainName.MEADOW, green
+            return TerrainType.MEADOW, green
         if field >= 0.16 and field >= green:
-            return TerrainName.FIELD, field
+            return TerrainType.FIELD, field
         if green >= 0.16 and features.green_brightness is not None:
-            return (TerrainName.MEADOW if features.green_brightness >= threshold else TerrainName.FOREST), green
+            return (TerrainType.MEADOW if features.green_brightness >= threshold else TerrainType.FOREST), green
         brown_score = max(swamp, mountain)
         if brown_score >= 0.18:
             # Mountains have a dark base and bright hills, which makes the square
@@ -292,8 +298,8 @@ class SquareDetector:
                     and mountain >= swamp)
             )
             is_mountain = glare_mountain or dark_base_mountain or textured_mountain
-            return (TerrainName.MOUNTAIN if is_mountain else TerrainName.SWAMP), brown_score
-        return TerrainName.UNKNOWN, max(water, field, green, swamp, mountain)
+            return (TerrainType.MOUNTAIN if is_mountain else TerrainType.SWAMP), brown_score
+        return TerrainType.UNKNOWN, max(water, field, green, swamp, mountain)
 
     def descriptors_for_cell(self, row: int, column: int, grid_size: int,
                             orb: cv2.ORB) -> np.ndarray | None:
