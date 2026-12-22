@@ -1,10 +1,25 @@
 import unittest
 
 from detect_squares import Position, SquareResult
-from score_squares import ScoreInputError, SquareScorer
+from score_squares import ScoreInputError, SquareScorer, json_to_SquareResult
 
 
 class ScoreBoardTests(unittest.TestCase):
+    def test_json_input_rejects_non_scoring_terrain_names(self):
+        board = {
+            "grid_size": 2,
+            "squares": [
+                {
+                    "position": {"row": 1, "column": 1},
+                    "terrain": "Unknown",
+                    "crowns": 0,
+                }
+            ],
+        }
+
+        with self.assertRaisesRegex(ScoreInputError, "unscorable terrain 'Unknown'"):
+            json_to_SquareResult(board)
+
     def test_scores_only_connected_territories(self):
         squares = [
             SquareResult(Position(1, 1), "Castle", 0, is_start=True),

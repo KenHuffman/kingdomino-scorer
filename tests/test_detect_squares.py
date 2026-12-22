@@ -6,7 +6,12 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from detect_squares import Position, SquareDetector, TerrainFeatures
+from detect_squares import (
+    Position,
+    SquareDetector,
+    TerrainFeatures,
+    TerrainName,
+)
 from rectify_kingdom import KingdomRectifier, read_alpha_image, read_image
 
 
@@ -185,6 +190,11 @@ EXPECTED_TERRAINS = {
 class TerrainClassificationTests(unittest.TestCase):
     def setUp(self):
         self.detector = SquareDetector(5, np.zeros((500, 500, 3), dtype=np.uint8))
+
+    def test_terrain_name_is_a_string_enum(self):
+        self.assertEqual(TerrainName.CASTLE, "Castle")
+        self.assertEqual(TerrainName("Forest"), TerrainName.FOREST)
+        self.assertIn(TerrainName.EMPTY, TerrainName)
 
     def test_muted_tablecloth_cells_are_unknown(self):
         tablecloth_cells = (

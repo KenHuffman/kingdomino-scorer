@@ -8,10 +8,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from detect_squares import SquareResult, Position
+from detect_squares import SquareResult, Position, TerrainName
 
 
-TERRAINS = {"Water", "Field", "Meadow", "Forest", "Swamp", "Mountain"}
 NEIGHBORS = ((-1, 0), (1, 0), (0, -1), (0, 1))
 
 @dataclass
@@ -79,15 +78,28 @@ def json_to_SquareResult(board: dict[str, Any]) -> list[SquareResult]:
 
         is_start = bool(square.get("is_start", False))
         is_empty = bool(square.get("is_empty", False))
-        if not is_start and not is_empty and terrain not in TERRAINS:
-            raise ScoreInputError(
-                f"{image_name}: square ({row}, {column}) has unscorable terrain '{terrain}'"
-            )
+        if not is_start and not is_empty:
+            try:
+                terrain_name = TerrainName(terrain)
+            except ValueError:
+                raise ScoreInputError(
+                    f"{image_name}: square ({row}, {column}) has unscorable terrain '{terrain}'"
+                ) from None
+            if terrain_name in (
+                TerrainName.UNKNOWN,
+                TerrainName.EMPTY,
+                TerrainName.CASTLE,
+            ):
+                raise ScoreInputError(
+                    f"{image_name}: square ({row}, {column}) has unscorable terrain '{terrain}'"
+                )
+        else:
+            terrain_name = TerrainName.CASTLE if is_start else TerrainName.EMPTY
 
         if is_empty and crowns != 0:
             raise ScoreInputError(f"{image_name}: empty square ({position.row}, {position.column}) cannot have crowns")
 
-        results.append(SquareResult(position=Position(row=row, column=column), terrain=terrain,
+        results.append(SquareResult(position=Position(row=row, column=column), terrain=terrain_name,
                                     crowns=crowns, is_start=is_start, is_empty=is_empty))
 
     return results

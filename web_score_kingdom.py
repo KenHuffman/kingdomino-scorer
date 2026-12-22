@@ -40,8 +40,8 @@ def _analyze_and_score(image_name: str, image: np.ndarray, grid_size: int,
     detector = SquareDetector(grid_size, rectified)
     squares = detector.analyze_image(image_name)
 
-    scorer = SquareScorer(grid_size, harmony_scoring, middle_scoring)
-    score = scorer.score_board(image_name, squares)
+    scorer = SquareScorer(harmony_scoring, middle_scoring)
+    score = scorer.score_board(image_name, grid_size, squares)
     return squares, score
 
 
