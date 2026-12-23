@@ -373,6 +373,9 @@ class ColorDistSquareDetector(SquareDetector):
     def _load_castle_templates(self, orb: cv2.ORB) -> list[np.ndarray]:
         templates = []
         for path in sorted(TEMPLATE_DIR.glob("castle_*.png")):
+    def _load_start_templates(self, orb: cv2.ORB) -> list[np.ndarray]:
+        templates = []
+        for path in sorted(TEMPLATE_DIR.glob("start_square_*.png")):
             image = read_image(path)
             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
             gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4)).apply(gray)
