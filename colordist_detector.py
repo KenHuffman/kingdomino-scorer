@@ -132,7 +132,7 @@ class ColorDistSquareDetector(SquareDetector):
             for column in range(self.grid_size)
         ]
         green_threshold = self._green_split_threshold(features)
-        start_index, start_score = self._find_start_square()
+        start_index, start_score = self._find_castle()
         crowns = self._find_crowns()
         results: list[SquareResult] = []
         for row in range(self.grid_size):
@@ -371,9 +371,9 @@ class ColorDistSquareDetector(SquareDetector):
         _, descriptors = orb.detectAndCompute(gray, None)
         return descriptors
 
-    def _load_start_templates(self, orb: cv2.ORB) -> list[np.ndarray]:
+    def _load_castle_templates(self, orb: cv2.ORB) -> list[np.ndarray]:
         templates = []
-        for path in sorted(TEMPLATE_DIR.glob("start_square_*.png")):
+        for path in sorted(TEMPLATE_DIR.glob("castle_*.png")):
             image = read_image(path)
             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
             gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4)).apply(gray)
@@ -381,9 +381,6 @@ class ColorDistSquareDetector(SquareDetector):
             if descriptors is not None and len(descriptors) >= 8:
                 templates.append(descriptors)
         return templates
-
-    def _find_start_square(self) -> tuple[int | None, float]:
-        return self._find_castle()
 
     def _find_castle(self) -> tuple[int | None, float]:
         orb = cv2.ORB_create(
@@ -394,7 +391,7 @@ class ColorDistSquareDetector(SquareDetector):
             patchSize=31,
             fastThreshold=10,
         )
-        templates = self._load_start_templates(orb)
+        templates = self._load_castle_templates(orb)
         if not templates:
             return None, 0.0
 
