@@ -2,7 +2,7 @@ import argparse
 from pathlib import Path
 from time import perf_counter
 
-from detect_squares import ColorDistSquareDetector
+from colordist_detector import ColorDistSquareDetector
 from score_squares import SquareScorer, ScoreResult
 from rectify_kingdom import read_image, KingdomRectifier
 

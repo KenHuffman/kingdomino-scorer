@@ -10,7 +10,7 @@ import numpy as np
 from flask import Flask, render_template_string, request
 from werkzeug.utils import secure_filename
 
-from detect_squares import ColorDistSquareDetector
+from colordist_detector import ColorDistSquareDetector
 from rectify_kingdom import KingdomRectifier, IMAGE_SUFFIXES
 from score_squares import SquareScorer
 

@@ -16,7 +16,7 @@ import numpy as np
 
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
-CROWN_REFERENCE_CELL_SIZE = 240.0
+PIXELS_PER_SQUARE = 240.0
 
 
 def read_image(path: Path) -> np.ndarray:
@@ -183,7 +183,7 @@ class KingdomRectifier:
         # Favor candidates with evidence across both axes and across most lines.
         return float(np.mean(supports) + 0.35 * np.percentile(supports, 25))
 
-    def rectify(self, pixels_per_square: int = int(CROWN_REFERENCE_CELL_SIZE)) -> np.ndarray:
+    def rectify(self, pixels_per_square: int = int(PIXELS_PER_SQUARE)) -> np.ndarray:
         n = pixels_per_square * self.grid_size
         target = np.array([[0, 0], [n - 1, 0], [n - 1, n - 1], [0, n - 1]], np.float32)
         transform = cv2.getPerspectiveTransform(self.quad.astype(np.float32), target)
@@ -197,7 +197,7 @@ class KingdomRectifier:
         save_image(path, overlay)
 
 
-def rectify_to_file(source: Path, output_dir: Path, grid_size: int, pixels_per_square: int) -> bool:
+def rectify_to_file(source: Path, output_dir: Path, grid_size: int, pixels_per_square: int = int(PIXELS_PER_SQUARE)) -> bool:
     image = read_image(source)
 
     rectifier = KingdomRectifier(grid_size, image)
@@ -223,12 +223,10 @@ def main() -> int:
                         help="Directory for outline and rectified images")
     parser.add_argument("--grid-size", type=int, default=5,
                         help="Number of squares along each side (default: 5)")
-    parser.add_argument("--pixels-per-square", type=int, default=int(CROWN_REFERENCE_CELL_SIZE),
-                        help="Output resolution per square (default: 240)")
     args = parser.parse_args()
 
-    if args.grid_size < 2 or args.pixels_per_square < 32:
-        parser.error("--grid-size must be at least 2 and --pixels-per-square at least 32")
+    if args.grid_size < 2:
+        parser.error("--grid-size must be at least 2")
     if args.input.is_file():
         sources = [args.input]
     elif args.input.is_dir():
@@ -238,7 +236,7 @@ def main() -> int:
     if not sources:
         parser.error(f"No supported images found in: {args.input}")
 
-    successes = sum(rectify_to_file(path, args.output, args.grid_size, args.pixels_per_square) for path in sources)
+    successes = sum(rectify_to_file(path, args.output, args.grid_size) for path in sources)
     print(f"Processed {len(sources)} image(s); {successes} succeeded. Output: {args.output}")
     return 0 if successes == len(sources) else 1
 

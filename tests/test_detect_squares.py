@@ -6,15 +6,17 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from detect_squares import (
+from colordist_detector import (
     ColorDistSquareDetector,
     CrownTemplateLibrary,
+)
+from detect_squares import (
     Position,
     SquareDetector,
     TerrainFeatures,
     TerrainType,
 )
-from rectify_kingdom import KingdomRectifier, read_alpha_image, read_image
+from rectify_kingdom import PIXELS_PER_SQUARE, KingdomRectifier, read_alpha_image, read_image
 
 
 EXPECTED_UNKNOWN_CELLS = {
@@ -309,12 +311,12 @@ class CrownCountTests(unittest.TestCase):
         first = CrownTemplateLibrary.prepared_templates(
             Path("assets/templates"),
             (0.30, 0.32),
-            240.0,
+            PIXELS_PER_SQUARE,
         )
         second = CrownTemplateLibrary.prepared_templates(
             Path("assets/templates"),
             (0.30, 0.32),
-            240.0,
+            PIXELS_PER_SQUARE,
         )
 
         self.assertIs(first, second)
