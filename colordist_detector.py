@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from detect_squares import (
-    PROJECT_DIR,
+    TEMPLATE_DIR,
     Position,
     SquareDetector,
     SquareResult,
@@ -18,7 +18,6 @@ from detect_squares import (
 from rectify_kingdom import PIXELS_PER_SQUARE, read_alpha_image, read_image
 
 
-TEMPLATE_DIR = PROJECT_DIR / "assets" / "templates"
 START_MATCH_THRESHOLD = 0.12
 CROWN_MATCH_THRESHOLD = 0.55
 CROWN_MIN_VISIBLE_FRACTION = 0.85

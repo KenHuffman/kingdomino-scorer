@@ -19,10 +19,10 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 PIXELS_PER_SQUARE = 240.0
 
 
-def read_image(path: Path) -> np.ndarray:
+def read_image(path: Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarray:
     """Read an image path, including paths containing non-ASCII characters."""
     data = np.fromfile(path, dtype=np.uint8)
-    image = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    image = cv2.imdecode(data, flags)
     if image is None:
         raise ValueError(f"Could not read image: {path}")
     return image
@@ -30,10 +30,7 @@ def read_image(path: Path) -> np.ndarray:
 
 def read_alpha_image(path: Path) -> np.ndarray:
     """Read a BGRA image path, requiring an alpha channel."""
-    data = np.fromfile(path, dtype=np.uint8)
-    image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
-    if image is None:
-        raise ValueError(f"Could not read image: {path}")
+    image = read_image(path, cv2.IMREAD_UNCHANGED)
     if image.ndim != 3 or image.shape[2] != 4:
         raise ValueError(f"Expected an image with an alpha channel: {path}")
     return image

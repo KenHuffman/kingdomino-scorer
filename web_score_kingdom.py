@@ -13,14 +13,14 @@ from werkzeug.utils import secure_filename
 from colordist_detector import ColorDistSquareDetector
 from rectify_kingdom import KingdomRectifier, IMAGE_SUFFIXES
 from score_squares import SquareScorer
+from detect_squares import PROJECT_DIR
 
 
 app = Flask(__name__)
 
-PROJECT_DIR = Path(__file__).resolve().parent
-TEMPLATE_DIR = PROJECT_DIR / "assets" / "html"
-INPUT_TEMPLATE = (TEMPLATE_DIR / "input.html").read_text(encoding="utf-8")
-RESULT_TEMPLATE = (TEMPLATE_DIR / "result.html").read_text(encoding="utf-8")
+HTML_DIR = PROJECT_DIR / "assets" / "html"
+INPUT_TEMPLATE = (HTML_DIR / "input.html").read_text(encoding="utf-8")
+RESULT_TEMPLATE = (HTML_DIR / "result.html").read_text(encoding="utf-8")
 
 
 def _parse_grid_size() -> int | None:

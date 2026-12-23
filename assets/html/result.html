@@ -43,7 +43,7 @@
             {% elif square.is_empty %}
               ❌
             {% else %}
-              {{ square.crowns if square.crowns > 0 else '' }}
+              {% for _ in range(square.crowns) %}👑{% endfor %}
             {% endif %}
           </td>
         {% else %}
