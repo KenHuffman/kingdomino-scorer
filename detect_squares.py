@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -184,7 +185,15 @@ def write_board(output_dir: Path, board: dict) -> None:
             json.dump(board, output_file, indent=2)
             output_file.write("\n")
 
-class SquareDetector:
+class SquareDetector(ABC):
+    """Interface for detecting Kingdomino squares in rectified board images."""
+
+    @abstractmethod
+    def analyze_image(self, name: str) -> list[SquareResult]:
+        """Detect the terrain, crowns, and castle in a board image."""
+
+
+class ColorDistSquareDetector(SquareDetector):
     def __init__(self, grid_size: int, image: np.ndarray):
         self.grid_size = grid_size
         self.image = image
@@ -561,7 +570,7 @@ class SquareDetector:
 
 def detect_from_file(path: Path, grid_size: int) -> list[SquareResult]:
     image = read_image(path)
-    detector = SquareDetector(grid_size, image)
+    detector = ColorDistSquareDetector(grid_size, image)
 
     return detector.analyze_image(path.name)
 

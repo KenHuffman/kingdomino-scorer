@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from detect_squares import (
+    ColorDistSquareDetector,
     CrownTemplateLibrary,
     Position,
     SquareDetector,
@@ -190,7 +191,11 @@ EXPECTED_TERRAINS = {
 
 class TerrainClassificationTests(unittest.TestCase):
     def setUp(self):
-        self.detector = SquareDetector(5, np.zeros((500, 500, 3), dtype=np.uint8))
+        self.detector = ColorDistSquareDetector(5, np.zeros((500, 500, 3), dtype=np.uint8))
+
+    def test_square_detector_is_an_interface(self):
+        with self.assertRaises(TypeError):
+            SquareDetector()
 
     def test_terrain_name_is_a_string_enum(self):
         self.assertEqual(TerrainType.CASTLE, "Castle")
@@ -237,8 +242,8 @@ class TerrainClassificationTests(unittest.TestCase):
 
         self.assertEqual(self.detector._classify_terrain(wood_background, None)[0], "Unknown")
 
-    @patch.object(SquareDetector, "_find_start_square", return_value=(0, 1.0))
-    @patch.object(SquareDetector, "_find_crowns", return_value=[[0] * 5 for _ in range(5)])
+    @patch.object(ColorDistSquareDetector, "_find_start_square", return_value=(0, 1.0))
+    @patch.object(ColorDistSquareDetector, "_find_crowns", return_value=[[0] * 5 for _ in range(5)])
     def test_analyze_image_classifies_each_non_start_cell_once(self, *_):
         with patch.object(
             self.detector,
@@ -261,7 +266,7 @@ class TerrainClassificationTests(unittest.TestCase):
                 source = samples_dir / filename
                 rectifier = KingdomRectifier(5, read_image(source))
                 rectifier.detect_kingdom(source)
-                detector = SquareDetector(5, rectifier.rectify())
+                detector = ColorDistSquareDetector(5, rectifier.rectify())
                 features = [
                     detector._terrain_features(detector._cell_crop(row, column))
                     for row in range(5)
@@ -284,7 +289,7 @@ class TerrainClassificationTests(unittest.TestCase):
                 source = samples_dir / filename
                 rectifier = KingdomRectifier(5, read_image(source))
                 rectifier.detect_kingdom(source)
-                detector = SquareDetector(5, rectifier.rectify())
+                detector = ColorDistSquareDetector(5, rectifier.rectify())
                 results = detector.analyze_image(filename)
                 actual = [
                     [results[row * 5 + column].terrain for column in range(5)]
@@ -296,7 +301,7 @@ class TerrainClassificationTests(unittest.TestCase):
 
 class CrownCountTests(unittest.TestCase):
     def setUp(self):
-        self.detector = SquareDetector(5, np.zeros((1000, 1000, 3), dtype=np.uint8))
+        self.detector = ColorDistSquareDetector(5, np.zeros((1000, 1000, 3), dtype=np.uint8))
         CrownTemplateLibrary.clear()
 
     def test_crown_template_library_reuses_prepared_templates(self):
@@ -384,7 +389,7 @@ class CrownCountTests(unittest.TestCase):
                     255,
                 ).astype(np.uint8)
 
-                detector = SquareDetector(1, board)
+                detector = ColorDistSquareDetector(1, board)
                 np.testing.assert_array_equal(detector._find_crowns(), [[expected_count]])
 
     def test_sample_images_have_expected_crown_counts(self):
@@ -395,7 +400,7 @@ class CrownCountTests(unittest.TestCase):
                 source = samples_dir / filename
                 rectifier = KingdomRectifier(5, read_image(source))
                 rectifier.detect_kingdom(source)
-                detector = SquareDetector(5, rectifier.rectify())
+                detector = ColorDistSquareDetector(5, rectifier.rectify())
 
                 np.testing.assert_array_equal(
                     detector._find_crowns(),
