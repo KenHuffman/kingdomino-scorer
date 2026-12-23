@@ -2,7 +2,7 @@ import argparse
 from pathlib import Path
 from time import perf_counter
 
-from detect_squares import SquareDetector
+from colordist_detector import ColorDistSquareDetector
 from score_squares import SquareScorer, ScoreResult
 from rectify_kingdom import read_image, KingdomRectifier
 
@@ -26,7 +26,7 @@ def score_kingdom(source: Path, grid_size: int, harmony_scoring: bool = False, m
         timings["rectify"] = perf_counter() - stage_started
         stage_started = perf_counter()
 
-        detector = SquareDetector(grid_size, rectified)
+        detector = ColorDistSquareDetector(grid_size, rectified)
         squares = detector.analyze_image(source.name)
         timings["detect squares"] = perf_counter() - stage_started
         stage_started = perf_counter()
