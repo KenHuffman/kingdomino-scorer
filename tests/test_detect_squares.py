@@ -244,7 +244,7 @@ class TerrainClassificationTests(unittest.TestCase):
 
         self.assertEqual(self.detector._classify_terrain(wood_background, None)[0], "Unknown")
 
-    @patch.object(ColorDistSquareDetector, "_find_start_square", return_value=(0, 1.0))
+    @patch.object(ColorDistSquareDetector, "_find_castle", return_value=(0, 1.0))
     @patch.object(ColorDistSquareDetector, "_find_crowns", return_value=[[0] * 5 for _ in range(5)])
     def test_analyze_image_classifies_each_non_start_cell_once(self, *_):
         with patch.object(

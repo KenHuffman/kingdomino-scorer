@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from detect_squares import (
-    PROJECT_DIR,
+    TEMPLATE_DIR,
     Position,
     SquareDetector,
     SquareResult,
@@ -18,7 +18,6 @@ from detect_squares import (
 from rectify_kingdom import PIXELS_PER_SQUARE, read_alpha_image, read_image
 
 
-TEMPLATE_DIR = PROJECT_DIR / "assets" / "templates"
 START_MATCH_THRESHOLD = 0.12
 CROWN_MATCH_THRESHOLD = 0.55
 CROWN_MIN_VISIBLE_FRACTION = 0.85
@@ -132,7 +131,7 @@ class ColorDistSquareDetector(SquareDetector):
             for column in range(self.grid_size)
         ]
         green_threshold = self._green_split_threshold(features)
-        start_index, start_score = self._find_start_square()
+        start_index, start_score = self._find_castle()
         crowns = self._find_crowns()
         results: list[SquareResult] = []
         for row in range(self.grid_size):
@@ -371,6 +370,9 @@ class ColorDistSquareDetector(SquareDetector):
         _, descriptors = orb.detectAndCompute(gray, None)
         return descriptors
 
+    def _load_castle_templates(self, orb: cv2.ORB) -> list[np.ndarray]:
+        templates = []
+        for path in sorted(TEMPLATE_DIR.glob("castle_*.png")):
     def _load_start_templates(self, orb: cv2.ORB) -> list[np.ndarray]:
         templates = []
         for path in sorted(TEMPLATE_DIR.glob("start_square_*.png")):
@@ -382,9 +384,6 @@ class ColorDistSquareDetector(SquareDetector):
                 templates.append(descriptors)
         return templates
 
-    def _find_start_square(self) -> tuple[int | None, float]:
-        return self._find_castle()
-
     def _find_castle(self) -> tuple[int | None, float]:
         orb = cv2.ORB_create(
             nfeatures=400,
@@ -394,7 +393,7 @@ class ColorDistSquareDetector(SquareDetector):
             patchSize=31,
             fastThreshold=10,
         )
-        templates = self._load_start_templates(orb)
+        templates = self._load_castle_templates(orb)
         if not templates:
             return None, 0.0
 
