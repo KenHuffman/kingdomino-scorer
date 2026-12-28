@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -19,10 +18,10 @@ import cv2
 import numpy as np
 
 from rectify_kingdom import IMAGE_SUFFIXES, read_image
+from square_detector import SquareDetector, TEMPLATE_DIR
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
-TEMPLATE_DIR = PROJECT_DIR / "assets" / "templates"
 
 
 class TerrainType(str, Enum):
@@ -90,19 +89,11 @@ def write_board(output_dir: Path, board: dict) -> None:
             json.dump(board, output_file, indent=2)
             output_file.write("\n")
 
-class SquareDetector(ABC):
-    """Interface for detecting Kingdomino squares in rectified board images."""
-
-    @abstractmethod
-    def analyze_image(self, name: str) -> list[SquareResult]:
-        """Detect the terrain, crowns, and castle in a board image."""
-
-
 def detect_from_file(path: Path, grid_size: int) -> list[SquareResult]:
     image = read_image(path)
-    from colordist_detector import ColorDistSquareDetector
+    from bfmatcher_detector import BFMatcherSquareDetector
 
-    detector = ColorDistSquareDetector(grid_size, image)
+    detector = BFMatcherSquareDetector(grid_size, image)
 
     return detector.analyze_image(path.name)
 

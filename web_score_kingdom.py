@@ -10,7 +10,7 @@ import numpy as np
 from flask import Flask, render_template_string, request
 from werkzeug.utils import secure_filename
 
-from colordist_detector import ColorDistSquareDetector
+from bfmatcher_detector import BFMatcherSquareDetector
 from rectify_kingdom import KingdomRectifier, IMAGE_SUFFIXES
 from score_squares import SquareScorer
 from detect_squares import PROJECT_DIR
@@ -37,7 +37,7 @@ def _analyze_and_score(image_name: str, image: np.ndarray, grid_size: int,
     rectifier.detect_kingdom(Path(image_name))
     rectified = rectifier.rectify()
 
-    detector = ColorDistSquareDetector(grid_size, rectified)
+    detector = BFMatcherSquareDetector(grid_size, rectified)
     squares = detector.analyze_image(image_name)
 
     scorer = SquareScorer(harmony_scoring, middle_scoring)

@@ -10,13 +10,17 @@ from colordist_detector import (
     ColorDistSquareDetector,
     CrownTemplateLibrary,
 )
+from bfmatcher_detector import (
+    BFMatcherSquareDetector,
+    BFMatcherSquareTemplateLibrary,
+)
 from detect_squares import (
     Position,
-    SquareDetector,
     TerrainFeatures,
     TerrainType,
 )
 from rectify_kingdom import PIXELS_PER_SQUARE, KingdomRectifier, read_alpha_image, read_image
+from square_detector import SquareDetector
 
 
 EXPECTED_UNKNOWN_CELLS = {
@@ -300,6 +304,86 @@ class TerrainClassificationTests(unittest.TestCase):
 
                 self.assertEqual(actual, expected)
 
+    def test_bfmatcher_sample_images_have_expected_terrains(self):
+        samples_dir = Path(__file__).parent.parent / "data" / "samples" / "boards" / "5x5"
+        correct = 0
+        total = 0
+
+        for filename, expected in EXPECTED_TERRAINS.items():
+            with self.subTest(image=filename):
+                source = samples_dir / filename
+                rectifier = KingdomRectifier(5, read_image(source))
+                rectifier.detect_kingdom(source)
+                detector = BFMatcherSquareDetector(5, rectifier.rectify())
+                results = detector.analyze_image(filename)
+                for row in range(5):
+                    for column in range(5):
+                        total += 1
+                        correct += (
+                            str(results[row * 5 + column].terrain)
+                            == expected[row][column]
+                        )
+
+        self.assertGreaterEqual(correct / total, 0.75)
+
+
+class BFMatcherTemplateTests(unittest.TestCase):
+    def setUp(self):
+        BFMatcherSquareTemplateLibrary.clear()
+
+    def test_bfmatcher_directly_implements_square_detector_interface(self):
+        self.assertIn(SquareDetector, BFMatcherSquareDetector.__bases__)
+        self.assertNotIn(ColorDistSquareDetector, BFMatcherSquareDetector.__mro__)
+        self.assertEqual(SquareDetector.__module__, "square_detector")
+
+    def test_template_library_caches_prepared_templates(self):
+        orb = cv2.ORB_create()
+        first = BFMatcherSquareTemplateLibrary.prepared_templates(
+            Path("assets/templates"),
+            orb,
+            PIXELS_PER_SQUARE,
+        )
+        second = BFMatcherSquareTemplateLibrary.prepared_templates(
+            Path("assets/templates"),
+            orb,
+            PIXELS_PER_SQUARE,
+        )
+
+        self.assertIs(first, second)
+        self.assertEqual(len(first), 96)
+
+    def test_template_library_rejects_invalid_filename(self):
+        with TemporaryDirectory() as directory:
+            template_dir = Path(directory)
+            cv2.imwrite(
+                str(template_dir / "square1a-unknown.png"),
+                np.zeros((240, 240, 3), dtype=np.uint8),
+            )
+            orb = cv2.ORB_create()
+
+            with self.assertRaisesRegex(ValueError, "Invalid square template filename"):
+                BFMatcherSquareTemplateLibrary.prepared_templates(
+                    template_dir,
+                    orb,
+                    240,
+                )
+
+    def test_low_confidence_match_is_empty(self):
+        detector = BFMatcherSquareDetector(
+            1,
+            np.zeros((240, 240, 3), dtype=np.uint8),
+        )
+        with patch.object(
+            detector,
+            "_match_cell",
+            return_value=(TerrainType.FIELD, 1, 0.01, 0.5),
+        ):
+            results = detector.analyze_image("test")
+
+        self.assertEqual(results[0].terrain, TerrainType.EMPTY)
+        self.assertTrue(results[0].is_empty)
+        self.assertEqual(results[0].crowns, 0)
+
 
 class CrownCountTests(unittest.TestCase):
     def setUp(self):
@@ -323,7 +407,7 @@ class CrownCountTests(unittest.TestCase):
         self.assertEqual(len(first), 8)
 
     def test_crown_template_loads_required_asset(self):
-        crown = CrownTemplateLibrary.load_crown_template(Path("assets/templates"))
+        crown = CrownTemplateLibrary._load_crown_template(Path("assets/templates"))
 
         self.assertEqual(crown.shape[2], 4)
         self.assertTrue(np.any(crown[:, :, 3]))
@@ -332,14 +416,14 @@ class CrownCountTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             with patch("detect_squares.TEMPLATE_DIR", Path(directory)):
                 with self.assertRaisesRegex(ValueError, "Crown template not found"):
-                    CrownTemplateLibrary.load_crown_template(Path(directory))
+                    CrownTemplateLibrary._load_crown_template(Path(directory))
 
     def test_crown_template_raises_if_unreadable(self):
         with TemporaryDirectory() as directory:
             Path(directory, "crown_with_alpha.png").write_bytes(b"not a PNG")
             with patch("detect_squares.TEMPLATE_DIR", Path(directory)):
                 with self.assertRaisesRegex(ValueError, "Could not read image"):
-                    CrownTemplateLibrary.load_crown_template(Path(directory))
+                    CrownTemplateLibrary._load_crown_template(Path(directory))
 
     def test_find_crowns_detects_crown_with_85_percent_visible(self):
         source = Path(__file__).parent.parent / "assets" / "templates" / "crown_with_alpha.png"
@@ -408,6 +492,29 @@ class CrownCountTests(unittest.TestCase):
                     detector._find_crowns(),
                     np.asarray(expected, dtype=int),
                 )
+
+    def test_bfmatcher_sample_images_have_expected_crown_counts(self):
+        samples_dir = Path(__file__).parent.parent / "data" / "samples" / "boards" / "5x5"
+        correct = 0
+        total = 0
+
+        for filename, expected in EXPECTED_CROWN_COUNTS.items():
+            with self.subTest(image=filename):
+                source = samples_dir / filename
+                rectifier = KingdomRectifier(5, read_image(source))
+                rectifier.detect_kingdom(source)
+                detector = BFMatcherSquareDetector(5, rectifier.rectify())
+                results = detector.analyze_image(filename)
+
+                for row in range(5):
+                    for column in range(5):
+                        total += 1
+                        correct += (
+                            results[row * 5 + column].crowns
+                            == expected[row][column]
+                        )
+
+        self.assertGreaterEqual(correct / total, 0.95)
 
 
 if __name__ == "__main__":
