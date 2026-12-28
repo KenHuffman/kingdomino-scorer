@@ -24,11 +24,14 @@ from square_detector import SquareDetector
 
 
 EXPECTED_UNKNOWN_CELLS = {
+    "IMG_1420.JPG": set(),
+    "IMG_1421.JPG": set(),
     "IMG_1422.JPG": set(),
     "IMG_1423.JPG": set(),
     "IMG_1433.JPG": {(1, 5), (5, 5)},
     "IMG_1441.JPG": set(),
     "IMG_1442.JPG": set(),
+    "IMG_1443.JPG": set(),
     "IMG_1445.JPG": set(),
     "IMG_1453.JPG": {(1, 1), (5, 4)},
     "IMG_1454.JPG": {(5, 1), (5, 3)},
@@ -273,6 +276,7 @@ class TerrainClassificationTests(unittest.TestCase):
                 rectifier = KingdomRectifier(5, read_image(source))
                 rectifier.detect_kingdom(source)
                 detector = ColorDistSquareDetector(5, rectifier.rectify())
+                start_index, _ = detector._find_castle()
                 features = [
                     detector._terrain_features(detector._cell_crop(row, column))
                     for row in range(5)
@@ -282,7 +286,8 @@ class TerrainClassificationTests(unittest.TestCase):
                 actual = {
                     (index // 5 + 1, index % 5 + 1)
                     for index, feature in enumerate(features)
-                    if detector._classify_terrain(feature, green_threshold)[0] == "Unknown"
+                    if index != start_index
+                    and detector._classify_terrain(feature, green_threshold)[0] == "Unknown"
                 }
 
                 self.assertEqual(actual, expected)
@@ -304,10 +309,16 @@ class TerrainClassificationTests(unittest.TestCase):
 
                 self.assertEqual(actual, expected)
 
-    def test_bfmatcher_sample_images_have_expected_terrains(self):
+    def test_bfmatcher_sample_images_cover_terrain_crowns_and_empty_cells(self):
         samples_dir = Path(__file__).parent.parent / "data" / "samples" / "boards" / "5x5"
-        correct = 0
-        total = 0
+        terrain_correct = 0
+        terrain_total = 0
+        crown_correct = 0
+        crown_total = 0
+
+        sample_images = set(EXPECTED_TERRAINS)
+        self.assertEqual(sample_images, set(EXPECTED_CROWN_COUNTS))
+        self.assertEqual(sample_images, set(EXPECTED_UNKNOWN_CELLS))
 
         for filename, expected in EXPECTED_TERRAINS.items():
             with self.subTest(image=filename):
@@ -316,15 +327,61 @@ class TerrainClassificationTests(unittest.TestCase):
                 rectifier.detect_kingdom(source)
                 detector = BFMatcherSquareDetector(5, rectifier.rectify())
                 results = detector.analyze_image(filename)
+                expected_crowns = EXPECTED_CROWN_COUNTS[filename]
+                expected_empty = EXPECTED_UNKNOWN_CELLS[filename]
+
+                self.assertEqual(len(results), 25)
+
+                board_terrain_correct = 0
+                board_crown_correct = 0
                 for row in range(5):
                     for column in range(5):
-                        total += 1
-                        correct += (
-                            str(results[row * 5 + column].terrain)
-                            == expected[row][column]
-                        )
+                        result = results[row * 5 + column]
+                        terrain_total += 1
+                        crown_total += 1
+                        terrain_matches = str(result.terrain) == expected[row][column]
+                        crowns_match = result.crowns == expected_crowns[row][column]
+                        terrain_correct += terrain_matches
+                        crown_correct += crowns_match
+                        board_terrain_correct += terrain_matches
+                        board_crown_correct += crowns_match
 
-        self.assertGreaterEqual(correct / total, 0.75)
+                predicted_empty = {
+                    (result.position.row, result.position.column)
+                    for result in results
+                    if result.is_empty
+                }
+                self.assertTrue(
+                    expected_empty.issubset(predicted_empty),
+                    f"Expected vacant cells were not marked empty in {filename}",
+                )
+                self.assertLessEqual(
+                    len(predicted_empty - expected_empty)
+                    / max(1, 25 - len(expected_empty)),
+                    0.18,
+                    f"Too many unexpected empty cells in {filename}",
+                )
+                self.assertGreaterEqual(
+                    board_terrain_correct / 25,
+                    0.60,
+                    f"BFMatcher terrain accuracy in {filename}",
+                )
+                self.assertGreaterEqual(
+                    board_crown_correct / 25,
+                    0.90,
+                    f"BFMatcher crown-count accuracy in {filename}",
+                )
+
+        self.assertGreaterEqual(
+            terrain_correct / terrain_total,
+            0.75,
+            "BFMatcher terrain accuracy across sample boards",
+        )
+        self.assertGreaterEqual(
+            crown_correct / crown_total,
+            0.95,
+            "BFMatcher crown-count accuracy across sample boards",
+        )
 
 
 class BFMatcherTemplateTests(unittest.TestCase):
@@ -492,30 +549,6 @@ class CrownCountTests(unittest.TestCase):
                     detector._find_crowns(),
                     np.asarray(expected, dtype=int),
                 )
-
-    def test_bfmatcher_sample_images_have_expected_crown_counts(self):
-        samples_dir = Path(__file__).parent.parent / "data" / "samples" / "boards" / "5x5"
-        correct = 0
-        total = 0
-
-        for filename, expected in EXPECTED_CROWN_COUNTS.items():
-            with self.subTest(image=filename):
-                source = samples_dir / filename
-                rectifier = KingdomRectifier(5, read_image(source))
-                rectifier.detect_kingdom(source)
-                detector = BFMatcherSquareDetector(5, rectifier.rectify())
-                results = detector.analyze_image(filename)
-
-                for row in range(5):
-                    for column in range(5):
-                        total += 1
-                        correct += (
-                            results[row * 5 + column].crowns
-                            == expected[row][column]
-                        )
-
-        self.assertGreaterEqual(correct / total, 0.95)
-
 
 if __name__ == "__main__":
     unittest.main()

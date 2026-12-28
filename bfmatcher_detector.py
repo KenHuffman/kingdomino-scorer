@@ -15,7 +15,7 @@ from rectify_kingdom import read_image
 from square_detector import SquareDetector, TEMPLATE_DIR
 
 
-MATCH_SCORE_THRESHOLD = 0.05
+MATCH_SCORE_THRESHOLD = 0.015
 
 
 class BFMatcherSquareTemplateLibrary:
@@ -141,7 +141,7 @@ class BFMatcherSquareDetector(SquareDetector):
         column: int,
         templates: tuple[tuple[str, int, np.ndarray, np.ndarray], ...],
     ) -> tuple[TerrainType | None, int, float, float]:
-        crop = self._cell_crop(row, column, inset_fraction=0.0)
+        crop = self._cell_crop(row, column)
         gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
         gray = cv2.createCLAHE(
             clipLimit=2.0,
