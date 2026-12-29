@@ -6,14 +6,12 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from colordist_detector import (
-    ColorDistSquareDetector,
-    CrownTemplateLibrary,
-)
+from colordist_detector import ColorDistSquareDetector
+from crown_templatelibrary import CrownTemplateLibrary
 from bfmatcher_detector import (
     BFMatcherSquareDetector,
-    BFMatcherSquareTemplateLibrary,
 )
+from terrain_templatelibrary import TerrainTemplateLibrary
 from detect_squares import (
     Position,
     TerrainFeatures,
@@ -432,7 +430,7 @@ class TerrainClassificationTests(unittest.TestCase):
 
 class BFMatcherTemplateTests(unittest.TestCase):
     def setUp(self):
-        BFMatcherSquareTemplateLibrary.clear()
+        TerrainTemplateLibrary.clear()
 
     def test_bfmatcher_directly_implements_square_detector_interface(self):
         self.assertIn(SquareDetector, BFMatcherSquareDetector.__bases__)
@@ -441,12 +439,12 @@ class BFMatcherTemplateTests(unittest.TestCase):
 
     def test_template_library_caches_prepared_templates(self):
         orb = cv2.ORB_create()
-        first = BFMatcherSquareTemplateLibrary.prepared_templates(
+        first = TerrainTemplateLibrary.prepared_templates(
             Path("assets/templates"),
             orb,
             PIXELS_PER_SQUARE,
         )
-        second = BFMatcherSquareTemplateLibrary.prepared_templates(
+        second = TerrainTemplateLibrary.prepared_templates(
             Path("assets/templates"),
             orb,
             PIXELS_PER_SQUARE,
@@ -487,7 +485,7 @@ class BFMatcherTemplateTests(unittest.TestCase):
             orb = cv2.ORB_create()
 
             with self.assertRaisesRegex(ValueError, "Invalid square template filename"):
-                BFMatcherSquareTemplateLibrary.prepared_templates(
+                TerrainTemplateLibrary.prepared_templates(
                     template_dir,
                     orb,
                     240,
