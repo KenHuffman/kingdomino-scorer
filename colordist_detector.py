@@ -18,6 +18,7 @@ from square_detector import SquareDetector, TEMPLATE_DIR
 
 
 CROWN_MATCH_THRESHOLD = 0.55
+CROWN_FALLBACK_MATCH_THRESHOLD = 0.30
 CROWN_MIN_VISIBLE_FRACTION = 0.85
 CROWN_TEMPLATE_SCALE_FACTORS = (0.30, 0.32)
 
@@ -279,6 +280,17 @@ class ColorDistSquareDetector(SquareDetector):
             and features.green_brightness >= threshold
             and green >= 0.05
         )
+        if (
+            bright_green
+            and features.green_saturation is not None
+            and features.green_saturation >= 100
+            and features.median_value < 185
+            and (
+                (field >= 0.45 and green >= 0.35)
+                or field >= 0.60
+            )
+        ):
+            return TerrainType.MEADOW, green
         if bright_green and (0.25 <= field < 0.45 or green >= 0.50):
             return TerrainType.MEADOW, green
         if field >= 0.16 and field >= green:
@@ -346,6 +358,7 @@ class ColorDistSquareDetector(SquareDetector):
         peak_kernel_size = max(3, round(min_distance / 2) | 1)
         peak_kernel = np.ones((peak_kernel_size, peak_kernel_size), dtype=np.uint8)
         hits: list[tuple[float, float, float, float]] = []
+        fallback_hits: list[tuple[float, float, float, float]] = []
 
         preparation_started = perf_counter()
         prepared_templates = CrownTemplateLibrary.prepared_templates(
@@ -377,6 +390,24 @@ class ColorDistSquareDetector(SquareDetector):
                 center_x = template_x + alpha_x + alpha_width / 2.0
                 center_y = template_y + alpha_y + alpha_height / 2.0
                 hits.append(
+                    (
+                        float(scores[peak_row, peak_column]),
+                        center_x,
+                        center_y,
+                        scale_factor,
+                    )
+                )
+            fallback_rows, fallback_columns = np.where(
+                (scores >= CROWN_FALLBACK_MATCH_THRESHOLD)
+                & (scores < CROWN_MATCH_THRESHOLD)
+                & (scores >= local_maxima - 1e-6)
+            )
+            for peak_row, peak_column in zip(fallback_rows, fallback_columns):
+                template_x = peak_column - (template_width - 1)
+                template_y = peak_row - (template_height - 1)
+                center_x = template_x + alpha_x + alpha_width / 2.0
+                center_y = template_y + alpha_y + alpha_height / 2.0
+                fallback_hits.append(
                     (
                         float(scores[peak_row, peak_column]),
                         center_x,
@@ -420,6 +451,35 @@ class ColorDistSquareDetector(SquareDetector):
                 f"has crown score: {score}"
             )
             counts[row][column] = min(3, counts[row][column] + 1)
+
+        fallback_clusters: list[list[tuple[float, float, float, float]]] = []
+        for hit in fallback_hits:
+            for cluster in fallback_clusters:
+                if all(
+                    (hit[1] - prior[1]) ** 2 + (hit[2] - prior[2]) ** 2
+                    <= 10.0 ** 2
+                    for prior in cluster
+                ):
+                    cluster.append(hit)
+                    break
+            else:
+                fallback_clusters.append([hit])
+
+        for cluster in fallback_clusters:
+            scale_factors = {hit[3] for hit in cluster}
+            if len(scale_factors) < 2:
+                continue
+            x = sum(hit[1] for hit in cluster) / len(cluster)
+            y = sum(hit[2] for hit in cluster) / len(cluster)
+            if any(
+                (x - prior[1]) ** 2 + (y - prior[2]) ** 2
+                <= min_distance ** 2
+                for prior in selected
+            ):
+                continue
+            row = min(self.grid_size - 1, max(0, int(y / cell_size)))
+            column = min(self.grid_size - 1, max(0, int(x / cell_size)))
+            counts[row][column] = 2
 
         return counts
 
