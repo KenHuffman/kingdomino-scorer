@@ -20,6 +20,8 @@ from terrain_templatelibrary import (
 
 
 MATCH_SCORE_THRESHOLD = 0.01
+MAX_ORB_SCORE_FOR_EMPTY_REJECTION = 0.013
+MIN_BACKGROUND_EDGE_DENSITY = 0.20
 DOMINANT_COLOR_SCORE_WEIGHT = 0.2
 MIN_COLOR_HISTOGRAM_SIMILARITY = 0.6
 
@@ -63,6 +65,7 @@ class BFMatcherSquareDetector(SquareDetector):
     ) -> tuple[TerrainType | None, int, float, float, TemplateMatch | None]:
         crop = self._cell_crop(row, column)
         gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        edge_density = float(np.mean(cv2.Canny(gray, 40, 120) > 0))
         gray = cv2.createCLAHE(
             clipLimit=2.0,
             tileGridSize=(4, 4),
@@ -251,6 +254,11 @@ class BFMatcherSquareDetector(SquareDetector):
             )
         best_score = max(candidates.values())
         best_color_distance = 1.0 - dominant_color_scores[best_terrain]
+        if (
+            best_score < MAX_ORB_SCORE_FOR_EMPTY_REJECTION
+            and edge_density >= MIN_BACKGROUND_EDGE_DENSITY
+        ):
+            return None, 0, best_score, best_color_distance, None
 
         terrain_name = best_terrain
         crowns = best_candidate.crown_count
