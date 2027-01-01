@@ -23,6 +23,16 @@ The default host is 127.0.0.1. Open `http://127.0.0.1:5000` and upload a board p
 and optionally enable the Harmony or Middle Kingdom variations. The results
 page shows the detected grid, crowns, territories, bonuses, and total score.
 
+For an ASGI server that displays an analysis status page while processing the
+upload, run the separate implementation:
+
+```bash
+python ./asgi_web_score_kingdom.py --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000` and submit a board photo. The status page updates
+while analysis runs, then opens the results page when scoring is complete.
+
 Terrain labels use HSV color ranges, with saturation to reduce glare errors in forests and brightness variation, edge density, and dark-pixel share to distinguish mountains from more uniform swamps. Crown detection matches a crown image at four rotations and includes partial-crown examples for symbols clipped at tile edges. Starting-square detection compares ORB features against the example templates in `assets/templates/`. The evidence values help review the current heu/ristics; they are not calibrated probabilities. Squares that do not match a terrain palette are reported as `Unknown`.
 
 ## Running tests
