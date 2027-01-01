@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from square_detector import SquareDetector
-from bfmatcher_detector import BFMatcherSquareDetector
+from bfmatcher_detector import BFMatcherSquareDetector, CellMatchResult
 from detect_squares import Position, TerrainType
 from terrain_templatelibrary import TerrainTemplateLibrary
 from tests.test_expected_results import EXPECTED_UNKNOWN_CELLS, EXPECTED_TERRAINS, EXPECTED_CROWN_COUNTS
@@ -172,7 +172,7 @@ class BFMatcherTemplateTests(unittest.TestCase):
         with patch.object(
             detector,
             "_match_cell",
-            return_value=(TerrainType.FIELD, 1, 0.005, 0.5, None),
+            return_value=CellMatchResult(TerrainType.FIELD, 1, 0.005, 0.5, None),
         ):
             results = detector.analyze_image("test")
 

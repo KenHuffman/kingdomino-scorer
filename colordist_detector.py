@@ -54,10 +54,10 @@ class ColorDistSquareDetector(SquareDetector):
                     else:
                         count = crowns[row][column]
 
-                print(
-                    f"Square({row + 1}, {column + 1}) has terrain "
-                    f"{terrain} with evidence {evidence}"
-                )
+                # print(
+                #     f"Square({row + 1}, {column + 1}) has terrain "
+                #     f"{terrain} with evidence {evidence}"
+                # )
                 results.append(
                     SquareResult(
                         Position(row + 1, column + 1),
@@ -358,10 +358,10 @@ class ColorDistSquareDetector(SquareDetector):
         for score, x, y, _scale_factor in selected:
             row = min(self.grid_size - 1, max(0, int(y / cell_size)))
             column = min(self.grid_size - 1, max(0, int(x / cell_size)))
-            print(
-                f"pixel({x}, {y}) within square({row}, {column}) "
-                f"has crown score: {score}"
-            )
+            # print(
+            #     f"pixel({x}, {y}) within square({row}, {column}) "
+            #     f"has crown score: {score}"
+            # )
             counts[row][column] = min(3, counts[row][column] + 1)
 
         fallback_clusters: list[list[tuple[float, float, float, float]]] = []
