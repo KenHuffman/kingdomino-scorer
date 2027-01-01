@@ -20,8 +20,8 @@ The ColorDistSquareDetector class in colordist_detector.py analyzes an image by 
 
 The BFMatcherSquareDetector class in bfmatcher_detector.py does a combination of ORB image matching and histogram color analysis. The Black & White ORB matching logic incorrectly matches on templates with large image artifacts (like houses and windmills) that are present in the template file but on the source input cell. These shouldn't match if they don't have the same artifacts.
 
-While the color histogram analysis does help with correcting this issue, this doesn't work for the possible empty squares that do not have have a known color distribution; it falsely matches with a random template file that looks nothing like empty background image.
+While the color histogram analysis does help with correcting this issue, this doesn't work for the possible empty squares that do not have have a known color distribution; it has thresholds to detect those empty squares instead of a random template file.
 
 ### MatchTemplateSquareDetector
 
-Research possible better solutions and create an implementation of the SquareDetector interface that will **accurately** match the terrain square including any artifacts that may be drawn on the terrain. Example artifacts are windmills, houses, mountains, boats, and especially crowns. These do not affect the scoring of the terrain, but will complicate terrain Both the input and template files will be photos from the same board pieces. Color matching is important because plain water, fields, and meadows look very similar in black and white. Empty squares should be squares that do not match any of 96 terrain or 4 castle template file images. The BFMatcherSquareDetector fails in this regard as it could not find a working threshold for empty square detection.
+The MatchTemplateSquareDetector class combines Lab color correlation, HOG shape evidence, and chroma similarity across all template rotations to classify grid squares. It improves template matching but still has some mismatches.
