@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -226,7 +227,7 @@ class MatchTemplateSquareDetector(SquareDetector):
 
         return terrain, crowns, score, template_match
 
-    def analyze_image(self, name: str) -> list[SquareResult]:
+    def analyze_image(self, name: str, progress_callback: Callable[[str], None] | None = None):
         self._validate_image()
         catalog = self._prepared_templates(TEMPLATE_DIR)
         start_index, _ = self._find_castle()

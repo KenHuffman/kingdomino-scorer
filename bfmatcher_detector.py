@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
@@ -333,7 +334,12 @@ class BFMatcherSquareDetector(SquareDetector):
             best_candidate.template_match,
         )
 
-    def analyze_image(self, name: str) -> list[SquareResult]:
+    def analyze_image(self, name: str, progress_callback: Callable[[str], None] | None = None) -> list[SquareResult]:
+        def report_progress(message: str) -> None:
+            if progress_callback is not None:
+                progress_callback(message)
+
+        report_progress("Validating image...")
         self._validate_image()
 
         start_index, start_score = self._find_castle()
@@ -342,6 +348,7 @@ class BFMatcherSquareDetector(SquareDetector):
         for row in range(self.grid_size):
             for column in range(self.grid_size):
                 index = row * self.grid_size + column
+                report_progress(f"Analyzing squares{'.'*index}")
                 if index == start_index:
                     terrain = TerrainType.CASTLE
                     crowns = 0

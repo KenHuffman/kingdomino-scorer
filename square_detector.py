@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 import cv2
 import numpy as np
@@ -120,5 +120,5 @@ class SquareDetector(ABC):
         return best_index, best_score
 
     @abstractmethod
-    def analyze_image(self, name: str) -> list[SquareResult]:
+    def analyze_image(self, name: str, progress_callback: Callable[[str], None] | None = None) -> list[SquareResult]:
         """Detect the terrain, crowns, and castle in a board image."""

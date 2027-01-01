@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Analyzing Kingdomino Board</title>
+  <style>
+    body { max-width: 900px; margin: 2rem auto; padding: 0 1rem; font-family: sans-serif; }
+    #status { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>Board analysis</h1>
+  <p id="status" role="status">Checking analysis status...</p>
+  <p><a href="/">Score another board</a></p>
+
+  <script>
+    const statusUrl = {{ status_url | tojson }};
+    const resultUrl = {{ result_url | tojson }};
+
+    async function updateStatus() {
+      try {
+        const response = await fetch(statusUrl, { cache: "no-store" });
+        if (!response.ok) {
+          throw new Error(`Status request failed (${response.status}).`);
+        }
+
+        const job = await response.json();
+        document.getElementById("status").textContent = job.message;
+        if (job.status === "complete") {
+          window.location.assign(resultUrl);
+          return;
+        }
+        if (job.status === "error") {
+          return;
+        }
+      } catch (error) {
+        document.getElementById("status").textContent =
+          `Unable to retrieve status: ${error.message}`;
+      }
+
+      window.setTimeout(updateStatus, 1500);
+    }
+
+    updateStatus();
+  </script>
+</body>
+</html>

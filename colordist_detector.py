@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from time import perf_counter
+from typing import Callable
 
 import cv2
 import numpy as np
@@ -26,7 +27,7 @@ class ColorDistSquareDetector(SquareDetector):
     def __init__(self, grid_size: int, image: np.ndarray):
         super().__init__(grid_size, image)
 
-    def analyze_image(self, name: str) -> list[SquareResult]:
+    def analyze_image(self, name: str, progress_callback: Callable[[str], None] | None = None) -> list[SquareResult]:
         self._validate_image()
 
         features = [
