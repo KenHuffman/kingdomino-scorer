@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Callable
 
 import cv2
 import numpy as np
 from flask import Flask, render_template_string, request
 from werkzeug.utils import secure_filename
 
-from colordist_detector import ColorDistSquareDetector
+from bfmatcher_detector import BFMatcherSquareDetector
 from rectify_kingdom import KingdomRectifier, IMAGE_SUFFIXES
 from score_squares import SquareScorer
 from detect_squares import PROJECT_DIR
@@ -32,14 +33,22 @@ def _parse_grid_size() -> int | None:
 
 def _analyze_and_score(image_name: str, image: np.ndarray, grid_size: int,
                        harmony_scoring: bool,
-                       middle_scoring: bool):
+                       middle_scoring: bool,
+                       progress_callback: Callable[[str], None] | None = None):
+    def report_progress(message: str) -> None:
+        if progress_callback is not None:
+            progress_callback(message)
+
     rectifier = KingdomRectifier(grid_size, image)
+    report_progress("Locating the kingdom...")
     rectifier.detect_kingdom(Path(image_name))
+    report_progress("Correcting perspective...")
     rectified = rectifier.rectify()
 
-    detector = ColorDistSquareDetector(grid_size, rectified)
-    squares = detector.analyze_image(image_name)
+    detector = BFMatcherSquareDetector(grid_size, rectified)
+    squares = detector.analyze_image(image_name, report_progress)
 
+    report_progress("Scoring territories...")
     scorer = SquareScorer(harmony_scoring, middle_scoring)
     score = scorer.score_board(image_name, grid_size, squares)
     return squares, score

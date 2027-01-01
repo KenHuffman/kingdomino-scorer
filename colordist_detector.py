@@ -1,129 +1,34 @@
 """Color-distance and template-based square detection."""
 
 from pathlib import Path
-from threading import RLock
 from time import perf_counter
+from typing import Callable
 
 import cv2
 import numpy as np
 
 from detect_squares import (
-    TEMPLATE_DIR,
     Position,
-    SquareDetector,
     SquareResult,
     TerrainFeatures,
     TerrainType,
 )
-from rectify_kingdom import PIXELS_PER_SQUARE, read_alpha_image, read_image
+from crown_templatelibrary import CrownTemplateLibrary
+from square_detector import SquareDetector, TEMPLATE_DIR
 
 
-START_MATCH_THRESHOLD = 0.12
 CROWN_MATCH_THRESHOLD = 0.55
+CROWN_FALLBACK_MATCH_THRESHOLD = 0.30
 CROWN_MIN_VISIBLE_FRACTION = 0.85
 CROWN_TEMPLATE_SCALE_FACTORS = (0.30, 0.32)
 
 
-class CrownTemplateLibrary:
-    """Prepare and reuse scaled, rotated crown templates across detectors."""
-
-    _lock = RLock()
-    _source: dict[Path, np.ndarray] = {}
-    _prepared: dict[
-        tuple[Path, tuple[float, ...], float],
-        tuple[tuple[float, np.ndarray, np.ndarray], ...],
-    ] = {}
-
-    @classmethod
-    def load_crown_template(cls, template_dir: Path) -> np.ndarray:
-        with cls._lock:
-            if template_dir not in cls._source:
-                path = template_dir / "crown_with_alpha.png"
-                if not path.exists():
-                    raise ValueError(f"Crown template not found: {path}")
-                crown = read_alpha_image(path)
-                if not np.any(crown[:, :, 3]):
-                    raise ValueError("Crown template has no visible pixels")
-                cls._source[template_dir] = crown
-            return cls._source[template_dir]
-
-    @classmethod
-    def prepared_templates(
-        cls,
-        template_dir: Path,
-        scale_factors: tuple[float, ...],
-        cell_size: float,
-    ) -> tuple[tuple[float, np.ndarray, np.ndarray], ...]:
-        key = (template_dir, scale_factors, cell_size)
-        with cls._lock:
-            prepared = cls._prepared.get(key)
-            if prepared is not None:
-                return prepared
-
-            crown = cls.load_crown_template(template_dir)
-            source_bgr = crown[:, :, :3].astype(np.float32)
-            source_alpha = crown[:, :, 3].astype(np.float32) / 255.0
-            premultiplied = source_bgr * source_alpha[:, :, None]
-            templates: list[tuple[float, np.ndarray, np.ndarray]] = []
-
-            for scale_factor in scale_factors:
-                scale = scale_factor * cell_size / PIXELS_PER_SQUARE
-                scaled_width = max(1, round(source_bgr.shape[1] * scale))
-                scaled_height = max(1, round(source_bgr.shape[0] * scale))
-                scaled_size = (scaled_width, scaled_height)
-                interpolation = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
-                alpha = cv2.resize(source_alpha, scaled_size, interpolation=interpolation)
-                scaled_premultiplied = cv2.resize(
-                    premultiplied,
-                    scaled_size,
-                    interpolation=interpolation,
-                )
-                scaled_bgr = np.zeros_like(scaled_premultiplied)
-                np.divide(
-                    scaled_premultiplied,
-                    alpha[:, :, None],
-                    out=scaled_bgr,
-                    where=alpha[:, :, None] > 1e-8,
-                )
-                template = (
-                    cv2.cvtColor(
-                        np.clip(scaled_bgr, 0, 255).astype(np.uint8),
-                        cv2.COLOR_BGR2GRAY,
-                    ).astype(np.float32)
-                    / 255.0
-                )
-
-                for rotation in range(4):
-                    templates.append((
-                        scale_factor,
-                        np.rot90(template, rotation).copy(),
-                        np.rot90(alpha, rotation).copy(),
-                    ))
-
-            prepared = tuple(templates)
-            cls._prepared[key] = prepared
-            return prepared
-
-    @classmethod
-    def clear(cls) -> None:
-        with cls._lock:
-            cls._source.clear()
-            cls._prepared.clear()
-
-
 class ColorDistSquareDetector(SquareDetector):
     def __init__(self, grid_size: int, image: np.ndarray):
-        self.grid_size = grid_size
-        self.image = image
+        super().__init__(grid_size, image)
 
-    def analyze_image(self, name: str) -> list[SquareResult]:
-        if self.image.shape[0] != self.image.shape[1]:
-            raise ValueError(
-                f"Expected a square rectified image; got "
-                f"{self.image.shape[1]}x{self.image.shape[0]} pixels"
-            )
-        if self.image.shape[0] < self.grid_size * 40:
-            raise ValueError(f"Image is too small for a {self.grid_size}x{self.grid_size} grid")
+    def analyze_image(self, name: str, progress_callback: Callable[[str], None] | None = None) -> list[SquareResult]:
+        self._validate_image()
 
         features = [
             self._terrain_features(self._cell_crop(row, column))
@@ -150,10 +55,10 @@ class ColorDistSquareDetector(SquareDetector):
                     else:
                         count = crowns[row][column]
 
-                print(
-                    f"Square({row + 1}, {column + 1}) has terrain "
-                    f"{terrain} with evidence {evidence}"
-                )
+                # print(
+                #     f"Square({row + 1}, {column + 1}) has terrain "
+                #     f"{terrain} with evidence {evidence}"
+                # )
                 results.append(
                     SquareResult(
                         Position(row + 1, column + 1),
@@ -164,20 +69,6 @@ class ColorDistSquareDetector(SquareDetector):
                     )
                 )
         return results
-
-    def _cell_bounds(self, row: int, column: int, size: int) -> tuple[int, int, int, int]:
-        x0 = round(column * size / self.grid_size)
-        x1 = round((column + 1) * size / self.grid_size)
-        y0 = round(row * size / self.grid_size)
-        y1 = round((row + 1) * size / self.grid_size)
-        return x0, y0, x1, y1
-
-    def _cell_crop(self, row: int, column: int, inset_fraction: float = 0.08) -> np.ndarray:
-        size = self.image.shape[0]
-        x0, y0, x1, y1 = self._cell_bounds(row, column, size)
-        inset_x = round((x1 - x0) * inset_fraction)
-        inset_y = round((y1 - y0) * inset_fraction)
-        return self.image[y0 + inset_y:y1 - inset_y, x0 + inset_x:x1 - inset_x]
 
     def _terrain_features(self, cell: np.ndarray) -> TerrainFeatures:
         hsv = cv2.cvtColor(cell, cv2.COLOR_BGR2HSV)
@@ -302,6 +193,17 @@ class ColorDistSquareDetector(SquareDetector):
             and features.green_brightness >= threshold
             and green >= 0.05
         )
+        if (
+            bright_green
+            and features.green_saturation is not None
+            and features.green_saturation >= 100
+            and features.median_value < 185
+            and (
+                (field >= 0.45 and green >= 0.35)
+                or field >= 0.60
+            )
+        ):
+            return TerrainType.MEADOW, green
         if bright_green and (0.25 <= field < 0.45 or green >= 0.50):
             return TerrainType.MEADOW, green
         if field >= 0.16 and field >= green:
@@ -357,69 +259,6 @@ class ColorDistSquareDetector(SquareDetector):
             ), brown_score
         return TerrainType.UNKNOWN, max(water, field, green, swamp, mountain)
 
-    def descriptors_for_cell(
-        self,
-        row: int,
-        column: int,
-        grid_size: int,
-        orb: cv2.ORB,
-    ) -> np.ndarray | None:
-        crop = self._cell_crop(row, column, inset_fraction=0.06)
-        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4)).apply(gray)
-        _, descriptors = orb.detectAndCompute(gray, None)
-        return descriptors
-
-    def _load_castle_templates(self, orb: cv2.ORB) -> list[np.ndarray]:
-        templates = []
-        for path in sorted(TEMPLATE_DIR.glob("castle_*.png")):
-            image = read_image(path)
-            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-            gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4)).apply(gray)
-            _, descriptors = orb.detectAndCompute(gray, None)
-            if descriptors is not None and len(descriptors) >= 8:
-                templates.append(descriptors)
-        return templates
-
-    def _find_castle(self) -> tuple[int | None, float]:
-        orb = cv2.ORB_create(
-            nfeatures=400,
-            scaleFactor=1.2,
-            nlevels=6,
-            edgeThreshold=16,
-            patchSize=31,
-            fastThreshold=10,
-        )
-        templates = self._load_castle_templates(orb)
-        if not templates:
-            return None, 0.0
-
-        matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
-        scores: list[float] = []
-        for row in range(self.grid_size):
-            for column in range(self.grid_size):
-                query = self.descriptors_for_cell(row, column, self.grid_size, orb)
-                best = 0.0
-                if query is not None and len(query) >= 8:
-                    for template in templates:
-                        pairs = matcher.knnMatch(query, template, k=2)
-                        good = [
-                            m
-                            for pair in pairs
-                            if len(pair) == 2
-                            for m, n in [pair]
-                            if m.distance < 0.72 * n.distance
-                        ]
-                        score = len(good) / max(1, min(len(query), len(template)))
-                        best = max(best, score)
-                scores.append(best)
-
-        best_index = int(np.argmax(scores))
-        best_score = scores[best_index]
-        if best_score < START_MATCH_THRESHOLD:
-            return None, best_score
-        return best_index, best_score
-
     def _find_crowns(self) -> list[list[int]]:
         counts: list[list[int]] = [
             [0 for _ in range(self.grid_size)]
@@ -432,6 +271,7 @@ class ColorDistSquareDetector(SquareDetector):
         peak_kernel_size = max(3, round(min_distance / 2) | 1)
         peak_kernel = np.ones((peak_kernel_size, peak_kernel_size), dtype=np.uint8)
         hits: list[tuple[float, float, float, float]] = []
+        fallback_hits: list[tuple[float, float, float, float]] = []
 
         preparation_started = perf_counter()
         prepared_templates = CrownTemplateLibrary.prepared_templates(
@@ -470,6 +310,24 @@ class ColorDistSquareDetector(SquareDetector):
                         scale_factor,
                     )
                 )
+            fallback_rows, fallback_columns = np.where(
+                (scores >= CROWN_FALLBACK_MATCH_THRESHOLD)
+                & (scores < CROWN_MATCH_THRESHOLD)
+                & (scores >= local_maxima - 1e-6)
+            )
+            for peak_row, peak_column in zip(fallback_rows, fallback_columns):
+                template_x = peak_column - (template_width - 1)
+                template_y = peak_row - (template_height - 1)
+                center_x = template_x + alpha_x + alpha_width / 2.0
+                center_y = template_y + alpha_y + alpha_height / 2.0
+                fallback_hits.append(
+                    (
+                        float(scores[peak_row, peak_column]),
+                        center_x,
+                        center_y,
+                        scale_factor,
+                    )
+                )
         matching_elapsed = perf_counter() - matching_started
 
         selected: list[tuple[float, float, float, float]] = []
@@ -501,11 +359,40 @@ class ColorDistSquareDetector(SquareDetector):
         for score, x, y, _scale_factor in selected:
             row = min(self.grid_size - 1, max(0, int(y / cell_size)))
             column = min(self.grid_size - 1, max(0, int(x / cell_size)))
-            print(
-                f"pixel({x}, {y}) within square({row}, {column}) "
-                f"has crown score: {score}"
-            )
+            # print(
+            #     f"pixel({x}, {y}) within square({row}, {column}) "
+            #     f"has crown score: {score}"
+            # )
             counts[row][column] = min(3, counts[row][column] + 1)
+
+        fallback_clusters: list[list[tuple[float, float, float, float]]] = []
+        for hit in fallback_hits:
+            for cluster in fallback_clusters:
+                if all(
+                    (hit[1] - prior[1]) ** 2 + (hit[2] - prior[2]) ** 2
+                    <= 10.0 ** 2
+                    for prior in cluster
+                ):
+                    cluster.append(hit)
+                    break
+            else:
+                fallback_clusters.append([hit])
+
+        for cluster in fallback_clusters:
+            scale_factors = {hit[3] for hit in cluster}
+            if len(scale_factors) < 2:
+                continue
+            x = sum(hit[1] for hit in cluster) / len(cluster)
+            y = sum(hit[2] for hit in cluster) / len(cluster)
+            if any(
+                (x - prior[1]) ** 2 + (y - prior[2]) ** 2
+                <= min_distance ** 2
+                for prior in selected
+            ):
+                continue
+            row = min(self.grid_size - 1, max(0, int(y / cell_size)))
+            column = min(self.grid_size - 1, max(0, int(x / cell_size)))
+            counts[row][column] = 2
 
         return counts
 
