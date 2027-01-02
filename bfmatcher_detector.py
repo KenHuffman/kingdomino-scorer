@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 
 import cv2
 import numpy as np
@@ -11,6 +12,7 @@ from detect_squares import (
     TerrainType,
 )
 from square_detector import SquareDetector, TEMPLATE_DIR
+import template_validation
 from terrain_templatelibrary import (
     PreparedSquareTemplate,
     RotatedOrbDescriptors,
@@ -27,6 +29,7 @@ MAX_ORB_SCORE_FOR_EMPTY_REJECTION = 0.013
 MIN_BACKGROUND_EDGE_DENSITY = 0.20
 DOMINANT_COLOR_SCORE_WEIGHT = 0.2
 MIN_COLOR_HISTOGRAM_SIMILARITY = 0.6
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -383,4 +386,20 @@ class BFMatcherSquareDetector(SquareDetector):
                         is_empty,
                     )
                 )
+        report_progress("Validating domino templates...")
+        invalid_positions = template_validation.get_invalid_domino_positions(
+            self.template_matches,
+            self.grid_size,
+        )
+        for position in sorted(invalid_positions):
+            template_match = self.template_matches[position]
+            message = (
+                f"Invalid domino template square at "
+                f"({position.row},{position.column}): "
+                f"{template_match.template_filename}, "
+                f"rotation={template_match.rotation_degrees}; "
+                f"{invalid_positions[position]}"
+            )
+            LOGGER.warning(message)
+            report_progress(message)
         return results

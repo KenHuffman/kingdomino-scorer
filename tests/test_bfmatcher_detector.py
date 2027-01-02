@@ -9,14 +9,117 @@ import numpy as np
 
 from square_detector import SquareDetector
 from bfmatcher_detector import BFMatcherSquareDetector, CellMatchResult
-from detect_squares import Position, TerrainType
+from detect_squares import Position, SquareResult, TerrainType
 from terrain_templatelibrary import TerrainTemplateLibrary
+from terrain_templatelibrary import TemplateMatch
+from template_validation import (
+    apply_template_validation,
+    get_invalid_domino_positions,
+    validate_template_matches,
+)
 from tests.test_expected_results import EXPECTED_UNKNOWN_CELLS, EXPECTED_TERRAINS, EXPECTED_CROWN_COUNTS
 from rectify_kingdom import PIXELS_PER_SQUARE, KingdomRectifier, read_alpha_image, read_image
 
 class BFMatcherTemplateTests(unittest.TestCase):
     def setUp(self):
         TerrainTemplateLibrary.clear()
+
+    def test_valid_domino_template_pair_is_accepted(self):
+        matches = {
+            Position(1, 1): TemplateMatch("square7a-field.png", 0),
+            Position(1, 2): TemplateMatch("square7b-meadow.png", 0),
+        }
+
+        self.assertTrue(validate_template_matches(matches, 5))
+
+    def test_domino_template_validation_requires_adjacent_matching_rotation(self):
+        matches = {
+            Position(2, 1): TemplateMatch("square7a-field.png", 90),
+            Position(1, 1): TemplateMatch("square7b-meadow.png", 90),
+        }
+
+        self.assertTrue(validate_template_matches(matches, 5))
+
+        mismatched = {
+            Position(1, 1): TemplateMatch("square7a-field.png", 0),
+            Position(2, 2): TemplateMatch("square7b-meadow.png", 0),
+        }
+        self.assertFalse(validate_template_matches(mismatched, 5))
+        reasons = get_invalid_domino_positions(mismatched, 5)
+        self.assertEqual(
+            reasons,
+            {
+                Position(1, 1): (
+                    "Domino 7 halves are not adjacent for rotation 0; "
+                    "expected b at (1,2), found (2,2)"
+                ),
+                Position(2, 2): (
+                    "Domino 7 halves are not adjacent for rotation 0; "
+                    "expected b at (1,2), found (2,2)"
+                ),
+            },
+        )
+
+    def test_domino_validation_rejects_duplicate_or_unpaired_squares(self):
+        unpaired = {
+            Position(1, 1): TemplateMatch("square8a-field.png", 0),
+        }
+        self.assertFalse(validate_template_matches(unpaired, 5))
+
+        duplicate = {
+            Position(1, 1): TemplateMatch("square8a-field.png", 0),
+            Position(1, 2): TemplateMatch("square8b-meadow.png", 0),
+            Position(2, 2): TemplateMatch("square8a-forest.png", 0),
+        }
+        self.assertFalse(validate_template_matches(duplicate, 5))
+
+    def test_apply_domino_validation_marks_invalid_squares_empty(self):
+        matches = {
+            Position(1, 1): TemplateMatch("square9a-field.png", 0),
+        }
+        results = [
+            SquareResult(
+                Position(1, 1),
+                TerrainType.FIELD,
+                1,
+                False,
+                False,
+            ),
+        ]
+
+        apply_template_validation(matches, results, 5)
+
+        self.assertNotIn(Position(1, 1), matches)
+        self.assertTrue(results[0].is_empty)
+        self.assertEqual(results[0].terrain, TerrainType.EMPTY)
+        self.assertEqual(results[0].crowns, 0)
+
+    def test_analyze_image_logs_invalid_domino_squares(self):
+        detector = BFMatcherSquareDetector(
+            2,
+            np.zeros((240, 240, 3), dtype=np.uint8),
+        )
+        match = CellMatchResult(
+            TerrainType.FIELD,
+            0,
+            0.5,
+            0.5,
+            TemplateMatch("square9a-field.png", 0),
+        )
+
+        with (
+            patch.object(detector, "_find_castle", return_value=(None, 0.0)),
+            patch.object(detector, "_match_cell", return_value=match),
+            self.assertLogs("bfmatcher_detector", level="WARNING") as logs,
+        ):
+            detector.analyze_image("test")
+
+        self.assertTrue(
+            any(
+                "Invalid domino template square at (1,1)" in message
+                for message in logs.output
+            )
+        )
 
     def test_bfmatcher_classifies_sample_terrain_crowns_and_empty_cells_exactly(
         self,
